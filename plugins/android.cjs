@@ -18,6 +18,9 @@ const PERMISSIONS = [
   '${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION', // the app's own, which keeps other apps away
 ];
 
+// Android's own merger adds this one for old libraries that ask to write, after "removeAll" has been and gone: it has to be named.
+const READ = 'android.permission.READ_EXTERNAL_STORAGE';
+
 /** The canvas of src/ui/theme.ts, so that the window is never another colour than the first screen. */
 const CANVAS = { name: 'canvas', day: '#ffffff', night: '#000000' };
 const colour = (value) => (config) => {
@@ -28,7 +31,7 @@ const colour = (value) => (config) => {
 module.exports = (config) => {
   config = withAndroidManifest(config, (config) => {
     AndroidConfig.Manifest.ensureToolsAvailable(config.modResults);
-    config.modResults.manifest['uses-permission'] = [{ $: { 'tools:node': 'removeAll' } }, ...PERMISSIONS.map((name) => ({ $: { 'android:name': name } }))];
+    config.modResults.manifest['uses-permission'] = [{ $: { 'tools:node': 'removeAll' } }, { $: { 'android:name': READ, 'tools:node': 'remove' } }, ...PERMISSIONS.map((name) => ({ $: { 'android:name': name } }))];
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults).$;
     app['android:usesCleartextTraffic'] = 'false';
     app['android:fullBackupContent'] = 'false'; // Android 11 and older
