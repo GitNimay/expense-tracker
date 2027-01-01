@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+# Byte-exact: line endings are part of what is tested
+tests/fixtures/* -text
