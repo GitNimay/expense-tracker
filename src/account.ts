@@ -32,13 +32,15 @@ export const showCode = (code: string) => (code.match(/.{1,5}/g) ?? []).join('-'
 /** An answer that was not a success; status 0 is no answer at all. The message is fit to show. */
 export class ApiError extends Error {
   status: number;
+  retryAfter: string | null;
   constructor(status: number, retryAfter: string | null = null) {
     super(
-      status === 0 ? "Can't reach the server. Check your internet connection and try again."
+      status === 0 ? "Can't connect. Check your internet connection and try again."
         : status === 401 ? 'Sign in again to go on.'
           : status === 429 ? `Too many attempts. Try again in ${wait(retryAfter)}.`
-            : `The server could not complete this (error ${status}). Nothing was lost; try again.`);
+            : `That did not work (error ${status}). Nothing was lost; try again.`);
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 function wait(retryAfter: string | null) {
@@ -46,7 +48,14 @@ function wait(retryAfter: string | null) {
   if (!(seconds > 0)) return 'a few minutes';
   if (seconds < 60) return 'a minute';
   const minutes = Math.ceil(seconds / 60);
-  return minutes === 1 ? 'a minute' : `${minutes} minutes`;
+  return minutes === 1 ? 'a minute' : minutes <= 90 ? `${minutes} minutes` : `${Math.ceil(minutes / 60)} hours`;
+}
+/** An import has limits of its own: so many in a day, and so much in an account. */
+export function importProblem(e: unknown): unknown {
+  if (!(e instanceof ApiError)) return e;
+  if (e.status === 429) e.message = `Daily limit reached. Try again ${e.retryAfter ? `in ${wait(e.retryAfter)}` : 'tomorrow'}.`;
+  if (e.status === 403) e.message = 'Your account is full. Undo an older import to make room.';
+  return e;
 }
 /** What to say when signing in, signing up or a reset failed. */
 export function authProblem(route: AuthRoute, e: unknown): string {
