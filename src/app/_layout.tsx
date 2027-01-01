@@ -1,6 +1,6 @@
 import { Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View } from 'react-native';
+import { Platform, TurboModuleRegistry, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { sameServer, type OldKey } from '../account.ts';
 import { SERVER } from '../api.ts';
@@ -14,6 +14,10 @@ import { useMonthEndReminder } from '../ui/reminder';
 import { useSetupLink } from '../ui/setup-link.ts';
 import { ROUTE_SHEET, Stage } from '../ui/system';
 import { useColors, useDark, useNavTheme } from '../ui/theme.ts';
+
+// Libraries start when they are first used (metro.config.cjs). On Android the root view below looks for the gesture library's
+// native half as soon as it appears, before any gesture has asked for it, and the app would close.
+if (Platform.OS === 'android') TurboModuleRegistry.get('RNGestureHandlerModule');
 
 export default function RootLayout() {
   return (
