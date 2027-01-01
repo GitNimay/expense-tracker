@@ -1,9 +1,10 @@
 // A reminder on the last day of every month. iOS can repeat "the 31st" but not "the last day", so the coming year is
 // scheduled date by date and topped up whenever the app is open. Local only: nothing here asks for a push token.
+// Android forgets its alarms at a restart; expo-notifications sets them again.
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Linking } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import type { Snapshot } from '../contract.ts';
 import '../local.ts'; // localStorage, kept out of backups
 import { monthEnds, REMINDER_HOUR } from '../month-ends.ts';
@@ -11,6 +12,13 @@ import { confirm } from './lock.tsx';
 
 const KEY = 'reminder';
 const MONTHS = 12; // iOS keeps at most 64
+const android = Platform.OS === 'android';
+/** Android shows nothing without a channel, and its name in the phone's own settings. */
+const CHANNEL = 'month-end';
+const channel = async () => {
+  // eslint-disable-next-line import/namespace -- it is there, in a file the rule cannot read
+  if (android) await Notifications.setNotificationChannelAsync(CHANNEL, { name: 'Month end', importance: Notifications.AndroidImportance.DEFAULT });
+};
 const wanted = () => localStorage.getItem(KEY) !== null;
 
 let state = { on: false, denied: false };
@@ -33,6 +41,7 @@ async function topUp() {
   // What is scheduled belongs to whoever asked for it: signing out forgets `reminder` (local.ts), and this does the rest.
   if (!wanted()) await Notifications.cancelAllScheduledNotificationsAsync();
   if (!state.on) return;
+  await channel();
   for (const date of monthEnds(new Date(), MONTHS)) {
     const identifier = `month-end-${date}`; // the same one replaces itself, so nothing comes twice
     if (date <= covered) {
@@ -44,7 +53,11 @@ async function topUp() {
       identifier,
       content: { title: "Month's end", body: "Add this month's statement." }, // read by anyone who sees the lock screen
       // Date parts without a time zone: 7 pm on the phone's clock. A DATE trigger only counts seconds from now.
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.CALENDAR, year, month, day, hour: REMINDER_HOUR, minute: 0 },
+      trigger: android
+        // Android knows only moments. ponytail: in another time zone it comes at home's 7 pm until the app is opened there.
+        // It may come some minutes late: on the dot would need a permission that is meant for alarm clocks.
+        ? { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(year, month - 1, day, REMINDER_HOUR), channelId: CHANNEL }
+        : { type: Notifications.SchedulableTriggerInputTypes.CALENDAR, year, month, day, hour: REMINDER_HOUR, minute: 0 },
     });
   }
 }
@@ -72,6 +85,7 @@ export async function setReminder(on: boolean) {
         void Linking.openSettings();
       }, false);
     } else {
+      await channel(); // Android asks only once there is one
       if (!permission.granted) permission = await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true } });
       if (permission.granted) localStorage.setItem(KEY, '1');
     }
@@ -82,13 +96,13 @@ export async function setReminder(on: boolean) {
   }
 }
 
-/** `on` is what will really happen: false while iOS refuses notifications, which `denied` tells. */
+/** `on` is what will really happen: false while the phone refuses notifications, which `denied` tells. */
 export const useReminder = () => ({ ...useSyncExternalStore(watch, () => state), set: setReminder });
 
 /** Runs behind the lock: tops the reminders up, and follows a tapped one to the import screen. */
 export function useMonthEndReminder(signedIn: boolean | undefined, snapshot: Snapshot | null) {
   const through = snapshot?.imports.reduce((max, i) => (i.periodEnd > max ? i.periodEnd : max), '');
-  const tapped = Notifications.useLastNotificationResponse(); // iOS keeps it until it is cleared, also while the app is locked
+  const tapped = Notifications.useLastNotificationResponse(); // kept until it is cleared, also while the app is locked
   const [active, setActive] = useState(false);
 
   useEffect(() => {

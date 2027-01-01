@@ -1,6 +1,9 @@
 {
-  "platforms": ["apple", "web"],
+  "platforms": ["apple", "android", "web"],
   "apple": {
     "modules": ["PdfTextModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.pdftext.PdfTextModule"]
   }
 }
