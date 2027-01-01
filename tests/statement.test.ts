@@ -65,6 +65,7 @@ test('password: needed, wrong, right', async () => {
   assert.deepEqual(await extract('hdfc-locked.pdf', ''), { status: 'needs_password' });
   assert.deepEqual(await extract('hdfc-locked.pdf', 'nope'), { status: 'wrong_password' });
   assert.deepEqual(rows(await pdf('hdfc-locked.pdf', 'TEST1234')), expected('hdfc'));
+  assert.deepEqual(rows(await pdf('hdfc-turned.pdf', 'TEST1234')), expected('hdfc')); // also turned, cropped and locked with AES-256
   assert.deepEqual(await extractWith(getDocument, new TextEncoder().encode('not a pdf')), { status: 'unreadable' });
 });
 

@@ -297,7 +297,7 @@ export default function Import() {
   const title = { start: '', reading: '', password: 'Locked PDF', review: known ? accountName(known, { names, last4 }) : `${statement?.bank === 'Other' ? 'New account' : statement?.bank}${statement?.last4 ? `\u00a0••••\u00a0${statement.last4}` : ''}`, account: candidates.length ? 'Which account?' : 'New account', done: '' }[step.at];
   const note = { start: undefined, reading: undefined, password: 'The password is used once, never saved.', review: statement ? `${dayLong(statement.periodStart)} to ${dayLong(statement.periodEnd)}` : undefined, account: statement?.last4 ? `Ends in ${statement.last4}. Remembered on this ${PHONE}.` : 'No account number found in this statement.', done: undefined }[step.at];
   return (
-    <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, backgroundColor: c.canvas }}>
+    <KeyboardAvoidingView behavior="padding" enabled={Platform.OS !== 'web'} style={{ flex: 1, backgroundColor: c.canvas }}>
       <Aura phase={step.at === 'reading' ? 'rise' : statement ? 'leave' : 'off'} />
       {step.at === 'start' || step.at === 'reading' ? <View style={{ alignItems: 'flex-end', paddingHorizontal: EDGE, paddingTop: 20 }}><IconButton icon={ICONS.close} label="Cancel" onPress={close} size={36} /></View>
         : step.at !== 'done' && <SheetHeader title={title} note={note} onClose={close} />}
