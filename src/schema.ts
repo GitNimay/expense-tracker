@@ -38,4 +38,5 @@ const secret32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const Credentials = z.strictObject({ email, key: secret32 });
 export const Reset = z.strictObject({ email, key: secret32, recoveryCode: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{20}$/) });
 export const Claim = z.strictObject({ accessKey: secret32 });
-export const DeleteAccount = z.strictObject({ key: secret32 });
+/** DELETE /account and POST /auth/recovery: the password once more, from somebody who is signed in */
+export const Password = z.strictObject({ key: secret32 });

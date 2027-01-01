@@ -407,7 +407,7 @@ test('the same against the real server: change-over with a lost answer, a second
     await phone.codeSaved();
     assert.equal(((await quietly(() => phone.authenticate('reset', A, PASSWORD, code))) as ApiError).status, 401);
 
-    for (let i = 0; i < 9; i++) assert.equal(await phone.deleteAccount('wrong password'), false);
+    for (let i = 0; i < 10; i++) assert.equal(await phone.deleteAccount('wrong password'), false);
     const locked = await quietly(() => phone.deleteAccount('a different password'));
     assert.equal(authProblem('signin', locked), 'Too many attempts. Try again in 15 minutes.');
     assert.equal(await stage(), 'in');

@@ -17,7 +17,7 @@ const worker: { fetch(req: Request, env: unknown): Promise<Response> } = (await 
 const TOKEN = 'test-token';
 const TOKEN_HASH = createHash('sha256').update(TOKEN).digest('hex');
 // The server of these tests is the one from before accounts: the old access key, which still works.
-const ENV = { TOKEN_HASH, PEPPER: 'ab'.repeat(32), AUTH_LIMIT: { limit: async () => ({ success: true }) } };
+const ENV = { TOKEN_HASH, PEPPER: 'ab'.repeat(32) };
 const proxy = await getPlatformProxy<{ DB: any }>({
   configPath: path('../worker/wrangler.jsonc'), persist: false, remoteBindings: false,
 });
@@ -48,6 +48,7 @@ before(async () => {
   const copied = await contents('_v2');
   await migrate('0003_accounts');
   assert.deepEqual(await contents('_v2'), copied);
+  await migrate('0004_limits');
   migrated = { before: old, old: await contents(''), copied, people: await contents('_v3') };
 });
 beforeEach(() => db.batch(['_v3', '_v2', ''].map((suffix) => db.prepare(`DELETE FROM accounts${suffix}`))));
@@ -274,7 +275,7 @@ test('stops reading an oversized body, with or without Content-Length', async ()
 
 test('the database has no free-text column', async () => {
   const columns = {
-    users: ['id', 'email', 'salt', 'key_hash', 'recovery_hash', 'failed', 'locked_until', 'created_at'],
+    users: ['id', 'email', 'salt', 'key_hash', 'recovery_hash', 'failed', 'locked_until', 'created_at', 'imported_day', 'imported_rows'],
     before_accounts: ['only_row', 'user_id'],
     sessions: ['token_hash', 'user_id', 'expires_at'],
     accounts_v3: ['user_id', 'id', 'bank'],

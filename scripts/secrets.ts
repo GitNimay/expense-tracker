@@ -14,31 +14,44 @@ const fail = (message: string): never => {
   process.exit(1);
 };
 
-const environment = process.argv[2] ?? '';
-if (!['local', 'development', 'staging', 'production'].includes(environment) || process.argv.length > 3)
-  fail('Usage: npm run secrets -- development|staging|production   (or local)');
-const pepper = randomBytes(32).toString('hex');
-
-if (environment === 'local') {
-  const file = path('../worker/.dev.vars');
-  const current = existsSync(file) ? readFileSync(file, 'utf8') : 'DEV_ORIGIN=http://localhost:8081\n';
-  if (/^\s*PEPPER\s*=/m.test(current)) fail('There is a PEPPER already. Nothing changed.');
-  appendFileSync(file, `${existsSync(file) ? (current.endsWith('\n') || !current ? '' : '\n') : current}PEPPER=${pepper}\n`);
-} else {
+/** False if there is one already. */
+export function setPepper(environment: 'development' | 'staging' | 'production'): boolean {
   // Runs wrangler's own file with node: no shell, no .cmd shim, and the secret goes in through stdin.
   const wrangler = (args: string[], input?: string) => spawnSync(process.execPath,
     [path('../node_modules/wrangler/bin/wrangler.js'), 'secret', ...args, '-c', path('../worker/wrangler.jsonc'),
       '-e', environment === 'production' ? '' : environment], // '' is the top level
     { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] });
   const list = wrangler(['list', '--format', 'json']);
-  let names: string[] = [];
+  let names: string[];
   try {
     if (list.status !== 0) throw new Error();
     names = (JSON.parse(list.stdout) as { name: string }[]).map((s) => s.name);
   } catch {
-    fail(`Could not read which secrets ${environment} has, so nothing changed. Is its Worker deployed, and wrangler signed in?`);
+    throw new Error(`Could not read which secrets ${environment} has, so nothing changed. Is its Worker deployed, and wrangler signed in?`);
   }
-  if (names.includes('PEPPER')) fail(`${environment} has a PEPPER already. Nothing changed: another one would lock every account.`);
-  if (wrangler(['put', 'PEPPER'], pepper).status !== 0) fail('PEPPER was not saved.');
+  if (names.includes('PEPPER')) return false;
+  if (wrangler(['put', 'PEPPER'], randomBytes(32).toString('hex')).status !== 0) throw new Error('PEPPER was not saved.');
+  return true;
 }
-console.log(`PEPPER is set for ${environment}.`);
+
+function main() {
+  const environment = process.argv[2] ?? '';
+  if (!['local', 'development', 'staging', 'production'].includes(environment) || process.argv.length > 3)
+    fail('Usage: npm run secrets -- development|staging|production   (or local)');
+
+  if (environment === 'local') {
+    const file = path('../worker/.dev.vars');
+    const current = existsSync(file) ? readFileSync(file, 'utf8') : 'DEV_ORIGIN=http://localhost:8081\n';
+    if (/^\s*PEPPER\s*=/m.test(current)) fail('There is a PEPPER already. Nothing changed.');
+    appendFileSync(file, `${existsSync(file) ? (current.endsWith('\n') || !current ? '' : '\n') : current}PEPPER=${randomBytes(32).toString('hex')}\n`);
+  } else {
+    try {
+      if (!setPepper(environment as 'staging')) fail(`${environment} has a PEPPER already. Nothing changed: another one would lock every account.`);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }
+  console.log(`PEPPER is set for ${environment}.`);
+}
+
+if (import.meta.main) main();
