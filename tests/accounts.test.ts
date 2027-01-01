@@ -47,8 +47,8 @@ test('a wrong password and an unknown address get the same answer and cause the 
     assert.deepEqual(await ask('POST', '/auth/reset', { body: { email: address, key: newKey(), recoveryCode: '0'.repeat(20) }, env: { DB: counted } }),
       [401, { error: 'Wrong email or recovery code' }]);
   }
-  assert.equal(writes.length, 4);
-  assert.deepEqual(writes.slice(0, 2), writes.slice(2));
+  assert.equal(writes.length, 2); // one each: a wrong code is not counted
+  assert.deepEqual(writes[0], writes[1]);
   // The placeholder that stands in for unknown addresses is never locked.
   for (let i = 0; i < 25; i++) assert.deepEqual(await signIn('nobody@example.com', newKey()), wrongSignIn);
 });
@@ -65,9 +65,12 @@ test('an address belongs to one account, and there is room for so many', async (
   assert.deepEqual(many.map(([s]) => s).sort(), [201, 403, 403, 403, 403, 403]);
   const twice = await Promise.all([1, 2, 3].map(() => attempt('same@example.com')));
   assert.deepEqual(twice.map(([s]) => s).sort(), [201, 409, 409]);
-  // 50 by default.
-  await db.batch(Array.from({ length: 50 - (await count('users', 'email IS NOT NULL')) }, (_, i) => db.prepare(
-    'INSERT INTO users (id, email, salt, key_hash, recovery_hash) VALUES (?, ?, ?, ?, ?)').bind(randomUUID(), `full${i}@example.com`, 'a'.repeat(32), 'a'.repeat(64), 'a'.repeat(64))));
+  // 1000 by default.
+  await db.prepare(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+    INSERT INTO users (id, email, salt, key_hash, recovery_hash)
+    SELECT printf('%08x-0000-4000-8000-000000000000', i), 'full' || i || '@example.com', ?, ?, ? FROM n`)
+    .bind(999 - (await count('users', 'email IS NOT NULL')), 'a'.repeat(32), 'a'.repeat(64), 'a'.repeat(64)).run();
+  assert.equal((await attempt('thousandth@example.com'))[0], 201);
   assert.equal((await attempt('last@example.com'))[0], 403);
   assert.equal(await count('sessions', 'user_id NOT IN (SELECT id FROM users)'), 0);
 });
@@ -101,13 +104,13 @@ test('ten wrong answers in a row lock an account for 15 minutes, even all at onc
 
   const guesses = await Promise.all(Array.from({ length: 25 }, () => signIn(person.email, newKey())));
   assert.deepEqual([401, 429].map((s) => guesses.filter(([status]) => status === s).length), [10, 15]);
-  // Now the right answers are refused too, whichever way they are asked for, and the wait is said.
+  // Now the right password is refused too, wherever it is asked for, and the wait is said.
   const locked = await send('POST', '/auth/signin', { body: { email: person.email, key: person.key } });
   assert.equal(locked.status, 429);
   const wait = Number(locked.headers.get('Retry-After'));
   assert.ok(wait > 880 && wait <= 900, String(wait));
-  assert.equal((await ask('POST', '/auth/reset', { body: { email: person.email, recoveryCode: person.recoveryCode, key: person.key } }))[0], 429);
   assert.equal((await ask('DELETE', '/account', { token: person.token, body: { key: person.key } }))[0], 429);
+  assert.equal((await ask('POST', '/auth/recovery', { token: person.token, body: { key: person.key } }))[0], 429);
   // Phones that are signed in, and everybody else, are not affected.
   assert.equal((await me(person.token))[0], 200);
   assert.equal((await signIn(other.email, other.key))[0], 200);
@@ -122,12 +125,45 @@ test('ten wrong answers in a row lock an account for 15 minutes, even all at onc
   assert.equal((await signIn(person.email, person.key))[0], 429);
 });
 
+test('a recovery code is never counted, works on a locked account and unlocks it', async () => {
+  const person = await signUp();
+  const reset = (recoveryCode: string) => ask('POST', '/auth/reset', { body: { email: person.email, recoveryCode, key: person.key } });
+  for (let i = 0; i < 12; i++) assert.equal((await reset('0'.repeat(20)))[0], 401);
+  assert.equal((await signIn(person.email, person.key))[0], 200);
+  for (let i = 0; i < 10; i++) await signIn(person.email, newKey());
+  assert.equal((await reset('0'.repeat(20)))[0], 401);
+  assert.equal((await signIn(person.email, person.key))[0], 429); // a wrong code unlocks nothing
+  assert.equal((await reset(person.recoveryCode))[0], 200);
+  assert.equal((await signIn(person.email, person.key))[0], 200);
+});
+
+test('a new recovery code for whoever knows the password replaces the old one', async () => {
+  const [person, other] = [await signUp(), await signUp()];
+  const ask4 = (token: string, body: object) => ask('POST', '/auth/recovery', { token, body });
+  assert.equal((await ask4(person.token, { key: other.key }))[0], 401);
+  assert.equal((await ask4(person.token, {}))[0], 400);
+  assert.equal((await ask4('', { key: person.key }))[0], 401);
+  assert.equal((await ask4(OLD_KEY, { key: person.key }))[0], 401); // the placeholder has no password
+  const [status, answer] = await ask4(person.token, { key: person.key });
+  assert.deepEqual([status, Object.keys(answer)], [200, ['recoveryCode']]);
+  assert.match(answer.recoveryCode, /^[0-9A-HJKMNP-TV-Z]{20}$/);
+  assert.equal((await me(person.token))[0], 200); // nobody is signed out
+  const reset = (p: typeof person, recoveryCode: string) => ask('POST', '/auth/reset', { body: { email: p.email, recoveryCode, key: p.key } });
+  assert.equal((await reset(person, person.recoveryCode))[0], 401);
+  assert.equal((await reset(person, answer.recoveryCode))[0], 200);
+  assert.equal((await reset(other, other.recoveryCode))[0], 200);
+  // Wrong passwords here count for the lock.
+  const again = (await signIn(person.email, person.key))[1].token;
+  for (let i = 0; i < 10; i++) assert.equal((await ask4(again, { key: newKey() }))[0], 401);
+  assert.equal((await signIn(person.email, person.key))[0], 429);
+});
+
 test('limits attempts per connecting address, before looking at them', async () => {
   const keys: string[] = [];
   const AUTH_LIMIT = { limit: async ({ key }: { key: string }) => ({ success: keys.push(key) > 99 }) };
   const headers = { 'CF-Connecting-IP': '203.0.113.7' };
-  for (const route of ['signup', 'signin', 'reset']) {
-    const res = await send('POST', `/auth/${route}`, { headers, body: 'nonsense', env: { AUTH_LIMIT } });
+  for (const route of ['signup', 'signin', 'reset']) { // signing up has a limit of its own
+    const res = await send('POST', `/auth/${route}`, { headers, body: 'nonsense', env: { [route === 'signup' ? 'SIGNUP_LIMIT' : 'AUTH_LIMIT']: AUTH_LIMIT } });
     assert.deepEqual([res.status, res.headers.get('Retry-After'), await res.json()], [429, '60', { error: 'Too many attempts' }]);
   }
   assert.deepEqual(keys, Array(3).fill('203.0.113.7'));
@@ -136,6 +172,16 @@ test('limits attempts per connecting address, before looking at them', async () 
   assert.equal((await ask('GET', '/data', { token, env: { AUTH_LIMIT } }))[0], 200);
   assert.equal(keys.length, 3);
   assert.equal((await ask('POST', '/auth/signin', { body: {}, env: { AUTH_LIMIT: undefined } }))[0], 500);
+  // One IPv6 connection has 2^64 addresses, and counts as one.
+  const network = async (ip: string) => {
+    let counted = '';
+    await ask('POST', '/auth/signin', { headers: { 'CF-Connecting-IP': ip }, body: {}, env: { AUTH_LIMIT: { limit: async ({ key }: { key: string }) => ({ success: !(counted = key) }) } } });
+    return counted;
+  };
+  for (const same of [['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::9', '2001:db8:1:2:ffff::'], ['2001:db8::1', '2001:db8:0:0:5::', '2001:db8::5:6:7:8'], ['::1', '::2:3']])
+    assert.equal(new Set(await Promise.all(same.map(network))).size, 1, String(same));
+  const apart = ['2001:db8:1:2::9', '2001:db8:1:3::9', '2001:db8::9', '2001:db8::a:5:6:7:8', '203.0.113.7', '203.0.113.8'];
+  assert.equal(new Set(await Promise.all(apart.map(network))).size, apart.length);
   // The binding in wrangler.jsonc, as wrangler imitates it. Its minute may turn over in between, hence 21.
   const answers = [];
   for (let i = 0; i < 21; i++) answers.push((await ask('POST', '/auth/signin', { headers, body: {}, env: { AUTH_LIMIT: realLimit } }))[0]);
@@ -222,7 +268,7 @@ async function oldHistory(accountId = randomUUID()) {
   return { accountId, before: await data(OLD_KEY) };
 }
 
-test('a new account claims the history from before accounts, and the old key then opens that account', async () => {
+test('a new account claims the history from before accounts, and the old key then opens nothing', async () => {
   const { accountId, before } = await oldHistory();
   assert.deepEqual(await me(OLD_KEY), [200, { email: null }]);
   assert.equal((await ask('DELETE', '/account', { token: OLD_KEY, body: { key: newKey() } }))[0], 401);
@@ -239,10 +285,11 @@ test('a new account claims the history from before accounts, and the old key the
   assert.deepEqual(await data(person.token), before);
   assert.equal(await count('accounts_v3', `user_id = '${PLACEHOLDER}'`), 0);
 
-  assert.deepEqual(await me(OLD_KEY), [200, { email: person.email }]);
-  assert.deepEqual(await data(OLD_KEY), before);
-  assert.equal((await ask('POST', '/imports', { token: OLD_KEY, body: statement(accountId, [txn(9)]) }))[1].inserted, 1);
-  assert.equal((await data(person.token)).txns.length, 4);
+  // From now on the old key opens nothing, and can only be used to ask the same again.
+  for (const [method, url, body] of [['GET', '/auth/me'], ['GET', '/data'], ['DELETE', '/data'], ['POST', '/imports', statement(accountId, [txn(9)])],
+    ['POST', '/auth/claim', { accessKey: OLD_KEY }]] as const) assert.deepEqual(await ask(method, url, { token: OLD_KEY, body }), [401, { error: 'Unauthorized' }], url);
+  assert.deepEqual(await claim(person.token), [204, null]);
+  assert.deepEqual(await data(person.token), before);
 
   // Too late, even for something the old app managed to add while the history moved.
   await db.prepare('INSERT INTO accounts_v3 VALUES (?, ?, ?)').bind(PLACEHOLDER, accountId, 'HDFC').run();
@@ -256,7 +303,7 @@ test('a new account claims the history from before accounts, and the old key the
   assert.deepEqual([await count('accounts'), await count('accounts_v2')], [1, 1]);
   assert.equal((await ask('DELETE', '/account', { token: person.token, body: { key: person.key } }))[0], 204);
   assert.deepEqual([await count('accounts'), await count('accounts_v2')], [0, 0]);
-  for (const answer of [await me(OLD_KEY), await claim(late.token)]) assert.equal(answer[0], 401); // now it opens nothing
+  assert.equal((await claim(late.token))[0], 401); // now there is nothing to claim
 });
 
 test('only one of several accounts gets the history', async () => {
@@ -295,4 +342,51 @@ test('old sessions and keys are worth nothing when sent as each other', async ()
   const person = await signUp();
   const hash = createHash('sha256').update(person.token).digest('hex');
   for (const token of [hash, ENV.TOKEN_HASH, ENV.PEPPER, person.key, person.recoveryCode, person.email]) assert.equal((await me(token))[0], 401);
+});
+
+test('an import with the old key that loses the race against the claim stores nothing', async () => {
+  const { accountId, before } = await oldHistory();
+  const person = await signUp();
+  let claimed = false;
+  const slow = new Proxy(db, { get: (target, key) => (key !== 'batch' ? target[key].bind(target) : async (s: unknown[]) => {
+    if (!claimed) { claimed = true; assert.equal((await claim(person.token))[0], 204); } // after the key was checked
+    return target.batch(s);
+  }) });
+  for (const account of [accountId, randomUUID()]) {
+    claimed = account !== accountId;
+    assert.equal((await ask('POST', '/imports', { token: OLD_KEY, body: statement(account, [txn(1), txn(9)]), env: { DB: slow } }))[0], 401);
+  }
+  for (const t of ['accounts_v3', 'imports_v3', 'transactions_v3', 'import_rows_v3']) assert.equal(await count(t, `user_id = '${PLACEHOLDER}'`), 0);
+  assert.deepEqual(await data(person.token), before);
+});
+
+test('6000 imported rows a day and 50 000 stored ones, for each person', async () => {
+  const [person, other] = [await signUp(), await signUp()];
+  const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => txn((i % 31) + 1, { amountPaise: 1e6 + from + i }));
+  const post = (token: string, n: number, accountId = randomUUID()) => send('POST', '/imports', { token, body: statement(accountId, rows(n)) });
+  const sent = await Promise.all([1, 2, 3].map(() => post(person.token, 3000)));
+  assert.deepEqual(sent.map((r) => r.status).sort(), [200, 200, 429]);
+  const refused = await post(person.token, 1);
+  assert.equal(refused.status, 429);
+  const midnight = DAY - (now() % DAY);
+  assert.ok(Math.abs(Number(refused.headers.get('Retry-After')) - midnight) < 30);
+  assert.equal(await count('transactions_v3'), 6000);
+  assert.equal((await post(other.token, 1)).status, 200);
+  await db.prepare('UPDATE users SET imported_day = imported_day - 1 WHERE email = ?').bind(person.email).run(); // tomorrow
+  assert.equal((await post(person.token, 1)).status, 200);
+
+  const userId = (await db.prepare('SELECT id FROM users WHERE email = ?').bind(other.email).first()).id;
+  const [account, statementId] = [randomUUID(), randomUUID()];
+  const many = `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 49997)`;
+  await db.batch([
+    db.prepare("INSERT INTO accounts_v3 VALUES (?, ?, 'SBI')").bind(userId, account),
+    db.prepare("INSERT INTO imports_v3 (user_id, id, account_id, period_start, period_end, reconciled) VALUES (?, ?, ?, '2026-01-01', '2026-01-31', 1)").bind(userId, statementId, account),
+    db.prepare(`INSERT INTO transactions_v3 ${many} SELECT ?1, ?2 || '|2026-01-01|' || i || '|debit|0', ?2, '2026-01-01', i, 'debit', 'Food', 0 FROM n`).bind(userId, account),
+    db.prepare(`INSERT INTO import_rows_v3 SELECT user_id, ?2, id FROM transactions_v3 WHERE user_id = ?1 AND account_id = ?3`).bind(userId, statementId, account),
+  ]);
+  const full = await post(other.token, 3);
+  assert.deepEqual([full.status, await full.json()], [403, { error: 'No room for more history' }]);
+  assert.equal((await post(other.token, 2)).status, 200);
+  assert.equal((await ask('DELETE', `/imports/${statementId}`, { token: other.token }))[0], 204);
+  assert.equal((await post(other.token, 3)).status, 200);
 });

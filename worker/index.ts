@@ -1,9 +1,9 @@
 import { txnId } from '../src/contract.ts';
-import { CategoryPatch, Claim, Credentials, DeleteAccount, ImportRequest, Reset } from '../src/schema.ts';
+import { CategoryPatch, Claim, Credentials, ImportRequest, Password, Reset } from '../src/schema.ts';
 import type { Account, ImportRecord, ImportResult, Session, Snapshot, StoredTxn } from '../src/contract.ts';
 
 export type Env = {
-  DB: D1Database; AUTH_LIMIT: RateLimit; PEPPER?: string; TOKEN_HASH?: string; MAX_USERS?: string; DEV_ORIGIN?: string;
+  DB: D1Database; AUTH_LIMIT: RateLimit; SIGNUP_LIMIT: RateLimit; PEPPER?: string; TOKEN_HASH?: string; MAX_USERS?: string; DEV_ORIGIN?: string;
 };
 type User = { id: string; email: string | null };
 
@@ -15,6 +15,13 @@ const DAY = 86_400;
 const SESSION = 90 * DAY;
 const WRONG_ANSWERS = 10;
 const LOCKED_FOR = 15 * 60;
+// Anybody may sign up, and everybody shares the free plan: 100 000 rows written and 5 million read a day, 500 MB in all.
+// ponytail: these stop one person, not a crowd. Twenty accounts can still write a day's worth of rows, one script that keeps
+// loading or recategorising a large history can use up the day, and the limits per address are approximate. What is used up is
+// back at midnight UTC and nothing is lost. If it ever happens: count those too, or ask for an invitation to sign up.
+const MAX_USERS = 1000;
+const ROWS_A_DAY = 6000;
+const ROWS_STORED = 50_000;
 
 class HttpError extends Error {
   status: number;
@@ -40,6 +47,8 @@ function same(a: string, b: string) {
 
 /** The access key from before accounts. Once the secret is deleted, nothing is. */
 const isOldKey = (env: Env, hash: string) => env.TOKEN_HASH !== undefined && same(hash, env.TOKEN_HASH);
+/** It opens the history from before accounts until somebody claims that. */
+const UNCLAIMED = `(SELECT user_id FROM before_accounts) = '${PLACEHOLDER}'`;
 
 async function authorize(req: Request, env: Env): Promise<{ user: User; tokenHash: string }> {
   // Set, but not a hash: a mistake worth hearing about, unlike a secret that was deleted on purpose.
@@ -47,7 +56,7 @@ async function authorize(req: Request, env: Env): Promise<{ user: User; tokenHas
   const token = /^Bearer (\S+)$/i.exec(req.headers.get('Authorization') ?? '')?.[1] ?? '';
   const tokenHash = await sha256(token);
   if (isOldKey(env, tokenHash)) {
-    const user = await env.DB.prepare('SELECT id, email FROM users WHERE id = (SELECT user_id FROM before_accounts)').first<User>();
+    const user = await env.DB.prepare(`SELECT id, email FROM users WHERE id = '${PLACEHOLDER}' AND ${UNCLAIMED}`).first<User>();
     if (user) return { user, tokenHash };
   } else if (/^[\w-]{43}$/.test(token)) {
     const found = await env.DB.prepare(`SELECT users.id, email, expires_at - unixepoch() AS remaining FROM sessions
@@ -91,10 +100,11 @@ async function hasher(env: Env): Promise<Hasher> {
   return async (salt, kind, secret) => hex(await crypto.subtle.sign('HMAC', pepper, utf8(`${salt}|${kind}|${secret}`)));
 }
 
-/** Everything a new password needs. The code is Crockford base32, 100 bits. */
+/** Crockford base32, 100 bits. */
+const newCode = () => Array.from(random(20), (b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b & 31]).join('');
+/** Everything a new password needs. */
 async function newSecrets(hash: Hasher, key: string) {
-  const salt = hex(random(16));
-  const recoveryCode = Array.from(random(20), (b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b & 31]).join('');
+  const [salt, recoveryCode] = [hex(random(16)), newCode()];
   return { salt, recoveryCode, keyHash: await hash(salt, 'key', key), recoveryHash: await hash(salt, 'recovery', recoveryCode) };
 }
 
@@ -110,23 +120,34 @@ async function newSession(db: D1Database, userId: string, keyHash: string) {
   return { token, open };
 }
 
+type Stored = { id: string; email: string | null; salt: string; key: string; recovery: string };
+const STORED = 'id, email, salt, key_hash AS key, recovery_hash AS recovery';
+/** An unknown address does the same work on the placeholder, writes included, which is never locked and never right. */
+const WHOSE = `id = coalesce((SELECT id FROM users WHERE email = ?1), '${PLACEHOLDER}')`;
+
 /**
- * Checks a password key or a recovery code. The attempt is counted before it is checked, in one statement, so any number
- * of guesses sent at once get no more than WRONG_ANSWERS answers. An unknown address does the same work, writes included,
- * on the placeholder, which is never locked and never right.
+ * Checks a password key. The attempt is counted before it is checked, in one statement, so any number of guesses sent at
+ * once get no more than WRONG_ANSWERS answers.
  */
-async function check(db: D1Database, hash: Hasher, email: string, kind: 'key' | 'recovery', secret: string) {
+async function checkKey(db: D1Database, hash: Hasher, email: string, key: string) {
   const [counted, locked] = await db.batch([
     db.prepare(`UPDATE users SET failed = CASE WHEN failed >= ?2 THEN 1 ELSE failed + 1 END,
         locked_until = CASE WHEN failed = ?2 - 1 THEN unixepoch() + ?3 ELSE 0 END
-      WHERE id = coalesce((SELECT id FROM users WHERE email = ?1), ?4) AND (locked_until <= unixepoch() OR email IS NULL)
-      RETURNING id, email, salt, key_hash AS key, recovery_hash AS recovery`).bind(email, WRONG_ANSWERS, LOCKED_FOR, PLACEHOLDER),
+      WHERE ${WHOSE} AND (locked_until <= unixepoch() OR email IS NULL) RETURNING ${STORED}`).bind(email, WRONG_ANSWERS, LOCKED_FOR),
     db.prepare('SELECT locked_until - unixepoch() AS seconds FROM users WHERE email = ?').bind(email),
   ]);
-  const user = counted.results[0] as { id: string; email: string | null; salt: string; key: string; recovery: string } | undefined;
+  const user = counted.results[0] as Stored | undefined;
   if (!user) throw new HttpError(429, 'Too many attempts', Math.max(1, (locked.results[0] as { seconds: number }).seconds));
-  const right = same(await hash(user.salt, kind, secret), user[kind]);
-  if (!right || user.email === null) throw new HttpError(401, `Wrong email or ${kind === 'key' ? 'password' : 'recovery code'}`);
+  const right = same(await hash(user.salt, 'key', key), user.key);
+  if (!right || user.email === null) throw new HttpError(401, 'Wrong email or password');
+  return user;
+}
+
+/** Checks a recovery code: 100 random bits, so nobody guesses one and nothing is counted. It opens a locked account, too. */
+async function checkCode(db: D1Database, hash: Hasher, email: string, code: string) {
+  const user = (await db.prepare(`SELECT ${STORED} FROM users WHERE ${WHOSE}`).bind(email).first<Stored>())!;
+  const right = same(await hash(user.salt, 'recovery', code), user.recovery);
+  if (!right || user.email === null) throw new HttpError(401, 'Wrong email or recovery code');
   return user;
 }
 
@@ -141,7 +162,7 @@ async function signUp(req: Request, env: Env): Promise<Session> {
     db.prepare('SELECT 1 FROM users WHERE email = ?').bind(email),
     db.prepare(`INSERT INTO users (id, email, salt, key_hash, recovery_hash) SELECT ?1, ?2, ?3, ?4, ?5
       WHERE (SELECT count(*) FROM users WHERE email IS NOT NULL) < ?6 ON CONFLICT (email) DO NOTHING RETURNING id`)
-      .bind(id, email, salt, keyHash, recoveryHash, Number(env.MAX_USERS ?? 50)),
+      .bind(id, email, salt, keyHash, recoveryHash, Number(env.MAX_USERS ?? MAX_USERS)),
     ...open,
   ]);
   if (taken.results.length) throw new HttpError(409, 'This email address already has an account');
@@ -153,7 +174,7 @@ async function signIn(req: Request, env: Env): Promise<Session> {
   const db = env.DB;
   const hash = await hasher(env);
   const { email, key } = valid(Credentials.safeParse(await readJson(req)));
-  const user = await check(db, hash, email, 'key', key);
+  const user = await checkKey(db, hash, email, key);
   const { token, open } = await newSession(db, user.id, user.key);
   const results = await db.batch([db.prepare('UPDATE users SET failed = 0, locked_until = 0 WHERE id = ?').bind(user.id), ...open]);
   if (!results[2].results.length) throw new HttpError(401, 'Wrong email or password'); // changed meanwhile
@@ -164,7 +185,7 @@ async function reset(req: Request, env: Env): Promise<Session> {
   const db = env.DB;
   const hash = await hasher(env);
   const { email, recoveryCode: code, key } = valid(Reset.safeParse(await readJson(req)));
-  const user = await check(db, hash, email, 'recovery', code);
+  const user = await checkCode(db, hash, email, code);
   const { salt, recoveryCode, keyHash, recoveryHash } = await newSecrets(hash, key);
   const { token, open } = await newSession(db, user.id, keyHash);
   // A code works once, also when it is sent twice at the same time: the later one finds it replaced.
@@ -205,16 +226,31 @@ async function claim(req: Request, env: Env, user: User) {
   if (!owner.results.length) throw new HttpError(409, 'This history already belongs to another account');
 }
 
-/** The tables from before accounts are kept as a fallback, and hold history of whoever the old access key opens. */
+/** For somebody who is signed in, and proves to know the password as well. The old access key has none, and is refused. */
+async function confirmed(req: Request, env: Env, { email }: User) {
+  const hash = await hasher(env);
+  const { key } = valid(Password.safeParse(await readJson(req)));
+  if (email === null) throw new HttpError(401, 'Wrong password');
+  return { hash, user: await checkKey(env.DB, hash, email, key) };
+}
+
+/** A new code for one that was lost, or never arrived. */
+async function renewCode(req: Request, env: Env, signedIn: User) {
+  const { hash, user } = await confirmed(req, env, signedIn);
+  const recoveryCode = newCode();
+  const { meta } = await env.DB.prepare('UPDATE users SET recovery_hash = ?, failed = 0, locked_until = 0 WHERE id = ? AND key_hash = ?')
+    .bind(await hash(user.salt, 'recovery', recoveryCode), user.id, user.key).run();
+  if (!meta.changes) throw new HttpError(401, 'Wrong password'); // changed meanwhile
+  return { recoveryCode };
+}
+
+/** The tables from before accounts are kept as a fallback, and hold the history of whoever claimed it. */
 const eraseOldTables = (db: D1Database, userId: string) => ['accounts_v2', 'accounts'].map((table) =>
   db.prepare(`DELETE FROM ${table} WHERE ? = (SELECT user_id FROM before_accounts)`).bind(userId));
 
-async function deleteAccount(req: Request, env: Env, { email }: User) {
+async function deleteAccount(req: Request, env: Env, signedIn: User) {
   const db = env.DB;
-  const hash = await hasher(env);
-  const { key } = valid(DeleteAccount.safeParse(await readJson(req)));
-  if (email === null) throw new HttpError(401, 'Wrong password'); // the old access key, before anybody claimed it
-  const user = await check(db, hash, email, 'key', key);
+  const { user } = await confirmed(req, env, signedIn);
   // Cascades to sessions and history.
   await db.batch([...eraseOldTables(db, user.id), db.prepare('DELETE FROM users WHERE id = ?').bind(user.id)]);
 }
@@ -237,6 +273,20 @@ async function load(db: D1Database, userId: string): Promise<Snapshot> {
   };
 }
 
+/** Counts rows before they are stored, in one statement, so that requests sent at once cannot each find room. */
+async function allowRows(db: D1Database, userId: string, rows: number) {
+  // Every stored transaction has a row here for each statement it is in, so this counts both tables.
+  const stored = '(SELECT count(*) FROM import_rows_v3 WHERE user_id = ?1)';
+  const allowed = await db.prepare(`UPDATE users SET imported_day = unixepoch() / ${DAY},
+      imported_rows = ?2 + CASE WHEN imported_day = unixepoch() / ${DAY} THEN imported_rows ELSE 0 END
+    WHERE id = ?1 AND ?2 + CASE WHEN imported_day = unixepoch() / ${DAY} THEN imported_rows ELSE 0 END <= ?3 AND ${stored} + ?2 <= ?4
+    RETURNING id`).bind(userId, rows, ROWS_A_DAY, ROWS_STORED).first();
+  if (allowed) return;
+  const { n, left } = (await db.prepare(`SELECT ${stored} AS n, ${DAY} - unixepoch() % ${DAY} AS left`).bind(userId).first<{ n: number; left: number }>())!;
+  if (n + rows > ROWS_STORED) throw new HttpError(403, 'No room for more history');
+  throw new HttpError(429, 'Too much imported today', left); // until midnight UTC
+}
+
 /**
  * All or nothing: a D1 batch is one transaction (and one query against the plan's limit).
  * Rows already stored are left alone but are linked to this import too. Only a category of 'Other' is replaced, so
@@ -245,12 +295,14 @@ async function load(db: D1Database, userId: string): Promise<Snapshot> {
  * entry. With no new rows `importId` is '': the phone must not offer to undo what this request did not add.
  */
 async function importTxns(db: D1Database, userId: string, r: ImportRequest): Promise<ImportResult> {
+  await allowRows(db, userId, r.txns.length);
   const importId = crypto.randomUUID();
   const rows = JSON.stringify(r.txns.map((t) => ({ ...t, id: txnId(r.account.id, t) })));
-  const results = await db.batch<{ n: number }>([
+  const work = db.batch<{ n: number }>([
     db.prepare("SELECT count(*) AS n FROM transactions_v3 WHERE user_id = ? AND id IN (SELECT value ->> 'id' FROM json_each(?))").bind(userId, rows),
-    db.prepare('INSERT INTO accounts_v3 (user_id, id, bank) VALUES (?, ?, ?) ON CONFLICT (user_id, id) DO UPDATE SET bank = excluded.bank')
-      .bind(userId, r.account.id, r.account.bank),
+    // Not for the old access key once its history is claimed, be it a moment ago: then the next statement fails, and with it all.
+    db.prepare(`INSERT INTO accounts_v3 (user_id, id, bank) SELECT ?1, ?2, ?3 WHERE ?1 <> '${PLACEHOLDER}' OR ${UNCLAIMED}
+      ON CONFLICT (user_id, id) DO UPDATE SET bank = excluded.bank`).bind(userId, r.account.id, r.account.bank),
     db.prepare('INSERT INTO imports_v3 (user_id, id, account_id, period_start, period_end, reconciled) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(userId, importId, r.account.id, r.periodStart, r.periodEnd, Number(r.reconciled)),
     db.prepare(`INSERT INTO transactions_v3 (user_id, id, account_id, date, amount_paise, direction, category, seq)
@@ -268,8 +320,19 @@ async function importTxns(db: D1Database, userId: string, r: ImportRequest): Pro
       .bind(userId, importId, r.account.id, r.periodStart, r.periodEnd),
     db.prepare('SELECT count(*) AS n FROM import_rows_v3 WHERE user_id = ? AND import_id = ?').bind(userId, importId),
   ]);
+  const results = await work.catch((e) => {
+    // Nobody to belong to any more: the account was deleted, or the old access key retired, since this request came in.
+    throw /FOREIGN KEY/.test(String(e)) ? new HttpError(401, 'Unauthorized') : e;
+  });
   const inserted = results[6].results[0].n - results[0].results[0].n;
   return { importId: inserted ? importId : '', inserted, duplicates: r.txns.length - inserted };
+}
+
+/** What counts as one address: an IPv6 connection has 2^64 of them, which share the first half. */
+function network(ip: string) {
+  if (!ip.includes(':')) return ip;
+  const [start, end] = ip.split('::').map((part) => part.split(':').filter(Boolean));
+  return [...start, ...Array(end ? 8 - start.length - end.length : 0).fill('0'), ...(end ?? [])].slice(0, 4).join(':');
 }
 
 /** What can be asked without being signed in. Answers undefined for anything else. */
@@ -277,7 +340,8 @@ async function publicRoute(req: Request, env: Env): Promise<{ status: number; bo
   const { pathname } = new URL(req.url);
   const action = req.method === 'POST' && { '/auth/signup': signUp, '/auth/signin': signIn, '/auth/reset': reset }[pathname];
   if (!action) return;
-  const { success } = await env.AUTH_LIMIT.limit({ key: req.headers.get('CF-Connecting-IP') ?? '' });
+  const limit = action === signUp ? env.SIGNUP_LIMIT : env.AUTH_LIMIT;
+  const { success } = await limit.limit({ key: network(req.headers.get('CF-Connecting-IP') ?? '') });
   if (!success) throw new HttpError(429, 'Too many attempts', 60);
   return { status: action === signUp ? 201 : 200, body: await action(req, env) };
 }
@@ -290,6 +354,7 @@ async function route(req: Request, env: Env): Promise<unknown> {
 
   if (req.method === 'GET' && pathname === '/auth/me') return { email: user.email };
   if (req.method === 'POST' && pathname === '/auth/claim') return claim(req, env, user);
+  if (req.method === 'POST' && pathname === '/auth/recovery') return renewCode(req, env, user);
   if (req.method === 'POST' && pathname === '/auth/signout') {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
     return;

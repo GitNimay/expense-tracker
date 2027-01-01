@@ -16,20 +16,30 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "expense-tracker", "database_id": "170fb99a-8280-4d32-a5d2-415c95eb5b7f", "migrations_dir": "migrations" }
   ],
-  // Attempts to sign up, sign in or reset, per address and minute. Counted in memory by Cloudflare; the address is not stored.
-  "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4101", "simple": { "limit": 10, "period": 60 } }],
+  // Attempts to sign in or reset (AUTH) and to sign up, per address and minute. Counted in memory by Cloudflare; the address is
+  // not stored.
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "4101", "simple": { "limit": 10, "period": 60 } },
+    { "name": "SIGNUP_LIMIT", "namespace_id": "4111", "simple": { "limit": 3, "period": 60 } }
+  ],
   "env": {
     "development": {
       "d1_databases": [
         { "binding": "DB", "database_name": "expense-tracker-development", "database_id": "7690e62a-82e1-453d-a52b-66590337cd8c", "migrations_dir": "migrations" }
       ],
-      "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } }]
+      "ratelimits": [
+        { "name": "AUTH_LIMIT", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } },
+        { "name": "SIGNUP_LIMIT", "namespace_id": "4112", "simple": { "limit": 3, "period": 60 } }
+      ]
     },
     "staging": {
       "d1_databases": [
         { "binding": "DB", "database_name": "expense-tracker-staging", "database_id": "8d93e6ef-8950-46f2-aab7-7c76d2b8068b", "migrations_dir": "migrations" }
       ],
-      "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4103", "simple": { "limit": 10, "period": 60 } }]
+      "ratelimits": [
+        { "name": "AUTH_LIMIT", "namespace_id": "4103", "simple": { "limit": 10, "period": 60 } },
+        { "name": "SIGNUP_LIMIT", "namespace_id": "4113", "simple": { "limit": 3, "period": 60 } }
+      ]
     }
   }
   // Secrets, set once per environment: PEPPER (scripts/secrets.ts). Production also has TOKEN_HASH, the key of the app from
