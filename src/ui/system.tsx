@@ -36,8 +36,6 @@ export const useSheetTop = () => 0;
 /** Holds the app. What is drawn over all of it goes in here. */
 export const Stage = ({ children }: PropsWithChildren) => children;
 
-/** What a text calls the phone. */
-export const PHONE: string = 'iPhone';
 /** Added to the options of every stack. The bar and the way a screen comes in are iOS's own. */
 export const STACK = {};
 

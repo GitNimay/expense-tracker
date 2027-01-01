@@ -39,7 +39,12 @@ export const local = {
   /** What was last loaded, and when. */
   snapshot: (): { snapshot: Snapshot; at: number } | null => JSON.parse(localStorage.getItem('snapshot') ?? 'null'),
   setSnapshot: (snapshot: Snapshot, at: number) => localStorage.setItem('snapshot', JSON.stringify({ snapshot, at })),
-  /** Light, dark, or whatever the iPhone is in. */
+  /** The address whose data all this is; null before there were accounts. */
+  owner: () => localStorage.getItem('owner'),
+  setOwner: (email: string) => localStorage.setItem('owner', email),
+  /** Whether anything here exists nowhere else. */
+  precious: () => ['merchants', 'rules', 'names'].some((k) => Object.keys(read(k)).length > 0),
+  /** Light, dark, or whatever the phone is in. */
   look: () => (localStorage.getItem('look') ?? 'auto') as Look,
   setLook: (look: Look) => localStorage.setItem('look', look),
   /** Forgets what is known of transactions that are gone, e.g. after an undo. */
@@ -49,5 +54,6 @@ export const local = {
       localStorage.setItem(key, JSON.stringify(Object.fromEntries(txns.filter((t) => Object.hasOwn(all, t.id)).map((t) => [t.id, all[t.id]]))));
     }
   },
-  clear: () => ['merchants', 'payees', 'salt', 'rules', 'chosen', 'corrected', 'last4', 'names', 'snapshot'].forEach((k) => localStorage.removeItem(k)),
+  /** Everything of one person. `reminder` is that of ui/reminder.ts, which then takes back what it has scheduled. */
+  clear: () => ['merchants', 'payees', 'salt', 'rules', 'chosen', 'corrected', 'last4', 'names', 'snapshot', 'reminder', 'owner'].forEach((k) => localStorage.removeItem(k)),
 };

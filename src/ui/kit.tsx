@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import {
   Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type TextInputProps, type TextProps, type ViewStyle,
@@ -319,15 +319,25 @@ export function Message({ title, children, action, more }: PropsWithChildren<{ t
   );
 }
 
-export function Field({ label, error, style, ...input }: TextInputProps & { label: string; error?: string | null }) {
+export type Input = ComponentRef<typeof TextInput>;
+/** `secret` hides what is typed, with a button that shows it. */
+export function Field({ label, error, style, secret, ...input }: TextInputProps & { ref?: Ref<Input>; label: string; error?: string | null; secret?: boolean }) {
   const c = useColors();
+  const [shown, setShown] = useState(false);
   return (
     <View style={{ gap: 6 }}>
       <T v="small" color={c.text2} style={{ paddingLeft: 4 }}>{label}</T>
-      <TextInput
-        {...input} accessibilityLabel={label} placeholderTextColor={c.text3} selectionColor={c.ink} autoCorrect={false}
-        style={[{ minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: error ? c.fail : 'transparent', backgroundColor: c.paper, color: c.ink, paddingHorizontal: 16, paddingVertical: 12, fontFamily: FONT.regular, fontSize: 15, includeFontPadding: false }, style]}
-      />
+      <View>
+        <TextInput
+          {...input} {...(secret && { secureTextEntry: !shown })} accessibilityLabel={label} placeholderTextColor={c.text3} selectionColor={c.ink} autoCorrect={false}
+          style={[{ minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: error ? c.fail : 'transparent', backgroundColor: c.paper, color: c.ink, paddingHorizontal: 16, paddingVertical: 12, fontFamily: FONT.regular, fontSize: 15, includeFontPadding: false }, secret && { paddingRight: 52 }, style]}
+        />
+        {secret && (
+          <Pressable accessibilityRole="button" accessibilityLabel={shown ? 'Hide password' : 'Show password'} onPress={() => setShown(!shown)} style={{ position: 'absolute', right: 4, top: 0, bottom: 0, width: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={shown ? ICONS.hide : ICONS.show} size={17} color={c.text3} />
+          </Pressable>
+        )}
+      </View>
       {error && <T v="small" color={c.fail} style={{ paddingLeft: 4 }} accessibilityLiveRegion="polite">{error}</T>}
     </View>
   );

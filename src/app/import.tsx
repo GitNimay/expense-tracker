@@ -19,7 +19,8 @@ import { day, dayLong, plural } from '../ui/format.ts';
 import { success, warning } from '../ui/haptics.ts';
 import { Button, Card, EDGE, Field, Icon, IconButton, ListItem, ListTop, Money, Notice, Rolling, Row, SheetHeader, Stats, T, Tile } from '../ui/kit.tsx';
 import { confirm, whilePicking } from '../ui/lock.tsx';
-import { List, PHONE, RouteSheet, Scroll, Spinner, useSheetTop } from '../ui/system';
+import { PHONE } from '../ui/phone.ts';
+import { List, RouteSheet, Scroll, Spinner, useSheetTop } from '../ui/system';
 import { ICONS, useColors } from '../ui/theme.ts';
 import { CategorySheet, TxnRow } from '../ui/txns.tsx';
 

@@ -8,7 +8,6 @@ export { List, Refresh, Scroll } from './android/scroll.tsx';
 export { ROUTE_SHEET, RouteSheet, Sheet, Stage, useSheetTop } from './android/stage.tsx';
 export { Symbol } from './android/symbol.tsx';
 
-export const PHONE = 'phone';
 export const useClockRoom = () => useSafeAreaInsets().top;
 /** The capsule, and the gap under it. */
 export const TABS_ROOM = 83;

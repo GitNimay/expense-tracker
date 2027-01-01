@@ -4,16 +4,18 @@ import * as Sharing from 'expo-sharing';
 import { useState, type PropsWithChildren } from 'react';
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { local, type Look } from '../../../local.ts';
+import { EnvironmentLabel } from '../../../ui/auth.tsx';
 import { accountName, errorText, useData } from '../../../ui/data.tsx';
-import { host, localDate, plural } from '../../../ui/format.ts';
+import { localDate, plural } from '../../../ui/format.ts';
 import { tick } from '../../../ui/haptics.ts';
 import { Button, EDGE, Field, Notice, Row, SheetHeader, Stats, T, Tile } from '../../../ui/kit.tsx';
 import { confirm } from '../../../ui/lock.tsx';
 import { LookCard } from '../../../ui/look-card.tsx';
 import { setLook } from '../../../ui/look.ts';
 import { Page } from '../../../ui/page.tsx';
+import { PHONE } from '../../../ui/phone.ts';
 import { setReminder, useReminder } from '../../../ui/reminder';
-import { Alert, PHONE, Scroll, Sheet, Toggle, useSheetTop } from '../../../ui/system';
+import { Alert, Scroll, Sheet, Toggle, useSheetTop } from '../../../ui/system';
 import { ICONS, useColors } from '../../../ui/theme.ts';
 import { WhereItLives } from '../../../ui/where.tsx';
 
@@ -21,11 +23,12 @@ const LOOKS: { value: Look; label: string }[] = [{ value: 'auto', label: 'System
 
 export default function Settings() {
   const c = useColors();
-  const { snapshot, months, connection, names, last4, error, loading, rename } = useData();
+  const { snapshot, months, email, names, last4, error, loading, rename, signOut } = useData();
   const reminder = useReminder();
   const remind = () => void reminder.set(!reminder.on);
   const [look, pickLook] = useState(local.look);
   const [erasing, setErasing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,6 +56,11 @@ export default function Settings() {
     if (Platform.OS === 'web') return save(window.prompt('Account name', names[id])); // Alert.prompt is iOS only
     Alert.prompt('Account name', `Kept on this ${PHONE}.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Save', onPress: save }], 'plain-text', names[id]);
   };
+
+  const leave = () => confirm(
+    'Sign out?', `Your history stays in your account. Merchant names, account names and rules exist only on this ${PHONE} and are deleted.`, 'Sign out',
+    () => void signOut().catch(() => setProblem('Could not sign out. Try again.')),
+  );
 
   const counts = (id: string) => plural(snapshot!.txns.filter((t) => t.accountId === id).length, 'transaction');
   return (
@@ -88,11 +96,18 @@ export default function Settings() {
         <Group title="Data">
           <Row first tile={<Tile icon={ICONS.file} />} title="Imports" opens onPress={() => router.push('/imports')} />
           <Row tile={<Tile icon={ICONS.export} />} title={exporting ? 'Exporting' : 'Export'} facts={['Not encrypted']} opens onPress={snapshot && !exporting ? share : undefined} />
-          <Row tile={<Tile icon={ICONS.link} />} title="Server" value={<T color={c.text3}>{connection ? 'Connected' : ''}</T>} label={`Server, ${connection ? host(connection.url) : 'not connected'}`} hint="Connects again" opens onPress={() => router.push('/setup')} />
           <Row tile={<Tile icon={ICONS.lock} />} title="Privacy" opens hint="Says what is stored where" onPress={() => setPrivacy(true)} />
         </Group>
 
-        <View style={{ marginTop: 44, alignItems: 'center' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
+        <Group title="Account">
+          <Row first tile={<Tile icon={ICONS.person} />} title={email ?? ''} label={`Signed in as ${email}`} />
+          <Row tile={<Tile icon={ICONS.leave} />} title="Sign out" onPress={leave} />
+          <Row tile={<Tile icon={ICONS.trash} />} title="Delete account" opens onPress={() => setDeleting(true)} />
+        </Group>
+
+        <View style={{ marginTop: 44, marginBottom: 20, alignItems: 'center' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
+        <EnvironmentLabel />
+        {deleting && <DeleteAccount onClose={() => setDeleting(false)} />}
         {erasing && <Erase onClose={() => setErasing(false)} />}
         {privacy && (
           <Sheet onClose={() => setPrivacy(false)}>
@@ -119,7 +134,8 @@ function Group({ title, children }: PropsWithChildren<{ title: string }>) {
 const WORD = 'ERASE';
 
 function Erase({ onClose }: { onClose: () => void }) {
-  const { snapshot, eraseAll, forget } = useData();
+  const below = useSheetTop();
+  const { snapshot, eraseAll } = useData();
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -129,7 +145,7 @@ function Erase({ onClose }: { onClose: () => void }) {
     try {
       await eraseAll();
       await setReminder(false);
-      router.replace('/setup');
+      onClose();
     } catch (e) {
       setProblem(errorText(e));
       setBusy(false);
@@ -137,20 +153,53 @@ function Erase({ onClose }: { onClose: () => void }) {
   };
   return (
     <Sheet onClose={onClose} locked={busy}>
-      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={useSheetTop()} style={{ flex: 1 }}>
-        <SheetHeader title="Erase everything" note={`Server and this ${PHONE}. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={below} style={{ flex: 1 }}>
+        <SheetHeader title="Erase everything" note={`All history, on the server and this ${PHONE}. Your account stays. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
         <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           {snapshot && <Stats items={[{ value: String(snapshot.txns.length), label: 'Transactions' }, { value: String(snapshot.accounts.length), label: 'Accounts' }]} />}
           <View style={{ marginTop: 20, marginBottom: 12 }}>
             <Field label={`Type ${WORD} to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="characters" />
           </View>
           <View style={{ alignItems: 'center' }}><Button kind="danger" title="Erase everything" busy={busy} disabled={typed.trim().toUpperCase() !== WORD} onPress={erase} /></View>
-          {problem && (
-            <Notice bad title="Erase did not finish" action={{
-              title: `Clear only this ${PHONE}`,
-              onPress: () => confirm(`Clear only this ${PHONE}?`, 'Your server keeps its data.', 'Clear', async () => { await forget(); await setReminder(false); router.replace('/setup'); }),
-            }}>{problem}</Notice>
-          )}
+          {problem && <Notice bad title="Erase did not finish">{problem}</Notice>}
+        </Scroll>
+      </KeyboardAvoidingView>
+    </Sheet>
+  );
+}
+
+function DeleteAccount({ onClose }: { onClose: () => void }) {
+  const below = useSheetTop();
+  const { email, deleteAccount } = useData();
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const remove = async () => {
+    setBusy(true);
+    setWrong(false);
+    setProblem(null);
+    try {
+      if (await deleteAccount(password)) return; // the app goes back to signing in
+      setWrong(true);
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <Sheet onClose={onClose} locked={busy}>
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={below} style={{ flex: 1 }}>
+        <SheetHeader title="Delete account" note={`${email} and all its history, on the server and this ${PHONE}. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
+        <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+          <View style={{ marginTop: 20, marginBottom: 20 }}>
+            <Field
+              secret label="Password" error={wrong ? 'Wrong password. Try again.' : null} value={password} onChangeText={setPassword} editable={!busy} autoCapitalize="none" spellCheck={false}
+              textContentType="password" autoComplete="current-password" returnKeyType="done"
+            />
+          </View>
+          <View style={{ alignItems: 'center' }}><Button kind="danger" title="Delete account" busy={busy} disabled={!password} onPress={remove} /></View>
+          {problem && <Notice bad title="Account not deleted">{problem}</Notice>}
         </Scroll>
       </KeyboardAvoidingView>
     </Sheet>
