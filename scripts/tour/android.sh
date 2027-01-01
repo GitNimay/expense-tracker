@@ -30,6 +30,7 @@ adb shell content call --uri content://media --method scan_volume --arg external
 adb install -r app.apk
 adb shell locksettings set-pin 1234
 adb logcat -G 16M; adb logcat -c
+adb logcat > "$mode-all.log" & # from here on: Maestro empties the phone's own log, and with it why the app closed
 adb shell am start -W -n "$id/.MainActivity"
 # The system asks for the PIN in a window of its own. Typed any earlier it would go to whatever is in front.
 front() { adb shell dumpsys window | grep -m1 mCurrentFocus || true; }
@@ -40,5 +41,5 @@ adb shell input text 1234; adb shell input keyevent 66; sleep 2
 front; adb exec-out screencap -p > "out/$mode-00-a2-unlocked.png"
 cd out
 ../scripts/tour/walk.sh "$mode" "$id" || { failed=1; adb exec-out screencap -p > "$mode-fail.png"; }
-adb logcat -d | grep -E "ReactNative|AndroidRuntime|FATAL|$id" | head -400 > "$mode.log" || true
+grep -E "ReactNative|AndroidRuntime|FATAL| DEBUG |$id" "../$mode-all.log" | grep -v SoLoader | head -2000 > "$mode.log" || true
 exit ${failed:-0}
