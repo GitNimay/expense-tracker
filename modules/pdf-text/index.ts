@@ -14,5 +14,5 @@ export const extractPdf = (uri: string, password?: string): Promise<PdfResult> =
 /** Keeps phone-only data out of backups and encrypted while the phone is locked. Call before the database opens. */
 export const protectStorage = () => requireNativeModule<Native>('PdfText').protectStorage();
 
-/** Deletes every copy iOS and the picker made of chosen statements. */
+/** Deletes every copy the phone and the picker made of chosen statements, and on Android what was last exported. */
 export const clearPickedFiles = () => requireNativeModule<Native>('PdfText').clearPickedFiles();

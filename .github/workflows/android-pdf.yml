@@ -1,0 +1,43 @@
+# Run by hand, or called by another workflow: what the Android app's own PDF reader (modules/pdf-text/android) makes of the invented
+# statements in tests/fixtures, on an emulator, and whether the app's parser gets the right rows from it. Like pdfkit.yml for iOS.
+name: Android PDF words
+on: { workflow_dispatch: , workflow_call: , push: { branches: [android-native] } }
+permissions: { contents: read }
+env: { EXPO_NO_TELEMETRY: 1 }
+
+jobs:
+  words:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, package-manager-cache: false }
+      - id: modules
+        uses: actions/cache@v6
+        with: { path: node_modules, key: "modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}" }
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { cache-read-only: false }
+      - name: Build the module and its test
+        run: |
+          npx expo prebuild -p android --no-install
+          cd android && ./gradlew :pdf-text:assembleDebugAndroidTest -PreactNativeArchitectures=x86_64 --console=plain -q
+      - name: Let the emulator use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: bash scripts/android-words.sh
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: android-words, path: words, retention-days: 3, if-no-files-found: ignore }

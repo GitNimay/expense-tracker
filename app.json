@@ -13,16 +13,27 @@
       "supportsTablet": false,
       "config": { "usesNonExemptEncryption": false }
     },
-    "android": { "package": "com.personal.expensetracker" },
+    "android": {
+      "package": "com.personal.expensetracker",
+      "adaptiveIcon": { "foregroundImage": "./assets/android/icon-bars.png", "monochromeImage": "./assets/android/icon-bars.png", "backgroundColor": "#101621" },
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.VIBRATE"
+      ]
+    },
     "web": { "favicon": "./assets/favicon.png", "output": "single" },
     "experiments": { "reactCompiler": true },
     "plugins": [
       "expo-router",
-      ["expo-font", { "fonts": ["./assets/fonts/Inter-Light.ttf", "./assets/fonts/Inter-Regular.ttf", "./assets/fonts/Inter-Medium.ttf"] }],
-      "expo-secure-store",
+      ["expo-font", { "ios": { "fonts": ["./assets/fonts/Inter-Light.ttf", "./assets/fonts/Inter-Regular.ttf", "./assets/fonts/Inter-Medium.ttf"] }, "android": { "fonts": ["./assets/fonts/Inter-Light.ttf", "./assets/fonts/Inter-Regular.ttf", "./assets/fonts/Inter-Medium.ttf"] } }],
+      ["expo-secure-store", { "configureAndroidBackup": false }],
       "expo-sqlite",
-      ["expo-notifications", { "enableRemoteNotifications": false }],
-      ["expo-local-authentication", { "faceIDPermission": "Unlock your expense history with Face ID." }]
+      ["expo-notifications", { "enableRemoteNotifications": false, "icon": "./assets/android/notification.png", "color": "#101621" }],
+      ["expo-local-authentication", { "faceIDPermission": "Unlock your expense history with Face ID." }],
+      "./plugins/android.cjs"
     ]
   }
 }

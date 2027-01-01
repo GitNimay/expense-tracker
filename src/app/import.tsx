@@ -18,7 +18,7 @@ import { accountName, bankName, errorText, useData } from '../ui/data.tsx';
 import { day, dayLong, plural } from '../ui/format.ts';
 import { success, warning } from '../ui/haptics.ts';
 import { Button, Card, EDGE, Field, Icon, IconButton, ListItem, ListTop, Money, Notice, Rolling, Row, SheetHeader, Stats, T, Tile } from '../ui/kit.tsx';
-import { confirm } from '../ui/lock.tsx';
+import { confirm, whilePicking } from '../ui/lock.tsx';
 import { List, PHONE, RouteSheet, Scroll, Spinner, useSheetTop } from '../ui/system';
 import { ICONS, useColors } from '../ui/theme.ts';
 import { CategorySheet, TxnRow } from '../ui/txns.tsx';
@@ -33,6 +33,11 @@ type Step =
   | { at: 'done'; result: ImportResult & { improved: number }; account: string; added: { in: number; out: number } | null };
 
 const NEW = 'new';
+const TYPES = ['application/pdf', 'text/csv', 'text/comma-separated-values', 'text/plain', 'text/tab-separated-values'];
+// Android shows files as whoever saved them called them, and a .csv is often one of these. Anything else is refused once it is picked.
+if (Platform.OS === 'android') TYPES.push('application/vnd.ms-excel', 'application/octet-stream');
+/** Android can hand over a file without its ending, which is what tells the reader what it is. */
+const named = (name: string, type?: string) => (/\.\w{3,4}$/.test(name) ? name : type === 'application/pdf' ? `${name}.pdf` : type?.startsWith('text/') ? `${name}.csv` : name);
 /** Reading stays on screen this long even when it is instant, so the light has time to rise. */
 const READING_MS = 1000;
 const sumOf = (txns: Pick<ParsedTxn, 'direction' | 'amountPaise'>[]) => {
@@ -82,10 +87,10 @@ export default function Import() {
 
   const pick = async () => {
     try {
-      const picked = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'text/csv', 'text/comma-separated-values', 'text/plain', 'text/tab-separated-values'], copyToCacheDirectory: true, base64: false });
+      const picked = await whilePicking(() => DocumentPicker.getDocumentAsync({ type: TYPES, copyToCacheDirectory: true, base64: false }));
       if (picked.canceled) return;
       discard();
-      file.current = { uri: picked.assets[0].uri, name: picked.assets[0].name };
+      file.current = { uri: picked.assets[0].uri, name: named(picked.assets[0].name, picked.assets[0].mimeType) };
       if (!open.current) return discard();
       await read();
     } catch {
@@ -193,6 +198,13 @@ export default function Import() {
     confirm('Discard this import?', 'Nothing has been saved.', 'Discard', () => leave());
   };
 
+  /** Android's Back: what Cancel does, except that from the account it goes back to the list. Sheets and questions answer it themselves. */
+  const back = () => {
+    if (saving) return;
+    if (step.at === 'account') setStep({ at: 'review' });
+    else close();
+  };
+
   const body = (): ReactNode => {
     switch (step.at) {
       case 'start':
@@ -282,7 +294,7 @@ export default function Import() {
   const title = { start: '', reading: '', password: 'Locked PDF', review: known ? accountName(known, { names, last4 }) : `${statement?.bank === 'Other' ? 'New account' : statement?.bank}${statement?.last4 ? `\u00a0••••\u00a0${statement.last4}` : ''}`, account: candidates.length ? 'Which account?' : 'New account', done: '' }[step.at];
   const note = { start: undefined, reading: undefined, password: 'The password is used once, never saved.', review: statement ? `${dayLong(statement.periodStart)} to ${dayLong(statement.periodEnd)}` : undefined, account: statement?.last4 ? `Ends in ${statement.last4}. Remembered on this ${PHONE}.` : 'No account number found in this statement.', done: undefined }[step.at];
   return (
-    <RouteSheet onClose={close} locked>
+    <RouteSheet onClose={back} locked>
     <KeyboardAvoidingView behavior="padding" enabled={Platform.OS !== 'web'} keyboardVerticalOffset={below} style={{ flex: 1, backgroundColor: c.canvas }}>
       <Aura phase={step.at === 'reading' ? 'rise' : statement ? 'leave' : 'off'} />
       {step.at === 'start' || step.at === 'reading' ? <View style={{ alignItems: 'flex-end', paddingHorizontal: EDGE, paddingTop: 20 }}><IconButton icon={ICONS.close} label="Cancel" onPress={close} size={36} /></View>

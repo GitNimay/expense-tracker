@@ -13,6 +13,14 @@ import { Alert } from './system';
 import { ICONS, useColors } from './theme.ts';
 
 const RELOCK_MS = 60_000;
+/** Android's file picker is an app of its own, so finding a statement there counts as being away. It may take longer, about as long as a
+ *  phone left lying takes to lock itself; on the iPhone the picker is part of this app and does not lock it at all. */
+const PICKING_MS = 5 * 60_000;
+let picking = false;
+export async function whilePicking<T>(pick: () => Promise<T>): Promise<T> {
+  picking = true;
+  return pick().finally(() => { picking = false; });
+}
 // Face ID does not exist in a browser. The web build is a development preview only.
 const bypass = Platform.OS === 'web' && __DEV__;
 // ?lock in the address plays the real sequence there; ?lock=failed, idle or no-passcode stops at that state first.
@@ -35,7 +43,7 @@ export function confirm(title: string, message: string, action: string, onYes: (
   Alert.alert(title, message, [
     { text: no, style: 'cancel' },
     { text: action, style: destructive ? 'destructive' : 'default', onPress: yes },
-  ]);
+  ], { cancelable: true }); // Android's Back answers no
 }
 
 const Hold = createContext<(busy: boolean) => void>(() => {});
@@ -57,18 +65,22 @@ export function LockGate({ children }: PropsWithChildren) {
   const [app, setApp] = useState('active');
   const [busy, setBusy] = useState(false);
   const leftAt = useRef<number | null>(null);
+  const mayStay = useRef(RELOCK_MS);
   const sweep = useSharedValue(0);
   const fade = useSharedValue(1); // all there is with Reduce Motion on
   const opened = () => setStage((s) => (s === 'opening' ? 'open' : s));
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'background') leftAt.current ??= Date.now();
+      if (state === 'background' && leftAt.current === null) {
+        leftAt.current = Date.now();
+        mayStay.current = picking ? PICKING_MS : RELOCK_MS; // now, because a picked file arrives before the app is active again
+      }
       if (state === 'active' && leftAt.current !== null) {
         const away = Date.now() - leftAt.current;
         leftAt.current = null;
         // A negative gap means the clock was moved back; treat it as too long.
-        if (away < 0 || away >= RELOCK_MS) {
+        if (away < 0 || away >= mayStay.current) {
           sessions++;
           setStage('locked');
         }
@@ -121,7 +133,8 @@ export function LockGate({ children }: PropsWithChildren) {
   );
 }
 
-/** Sits above sheets and the keyboard, so the app switcher never shows an amount. */
+/** Sits above sheets and the keyboard (on Android both are in this window or gone by then), so the app switcher never shows an amount. Android keeps the app out of its switcher by itself
+ *  (PdfTextPackage.kt) and draws nothing while it is away: there this is what the first picture on the way back shows. */
 function Cover() {
   const c = useColors();
   const view = (
@@ -146,9 +159,11 @@ function LockScreen({ locked, shown, sweep, onUnlock }: { locked: boolean; shown
     try {
       if ((await LocalAuthentication.getEnrolledLevelAsync()) === LocalAuthentication.SecurityLevel.NONE) return setState('no-passcode');
       // The device passcode is offered by iOS when Face ID fails or is not set up.
-      const result = await LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock your expenses' });
+      // So does Android, which also knows faces that a photo can fool: those are refused where it can ask for a passcode as well (Android 11).
+      const biometricsSecurityLevel = Platform.OS === 'android' && Platform.Version < 30 ? 'weak' : 'strong';
+      const result = await LocalAuthentication.authenticateAsync({ promptMessage: 'Unlock your expenses', biometricsSecurityLevel });
       if (result.success) return onUnlock();
-      setState(result.error === 'passcode_not_set' ? 'no-passcode' : result.error.endsWith('_cancel') ? 'idle' : 'failed');
+      setState(result.error === 'passcode_not_set' || result.error === 'not_enrolled' ? 'no-passcode' : result.error.endsWith('_cancel') ? 'idle' : 'failed');
     } catch {
       setState('failed');
     }
@@ -171,7 +186,7 @@ function LockScreen({ locked, shown, sweep, onUnlock }: { locked: boolean; shown
     asking: null,
     idle: { text: null, button: 'Unlock' },
     failed: { text: 'That did not work. Try again.', button: 'Unlock' },
-    'no-passcode': { text: 'Turn on a passcode in Settings to open your expenses.', button: 'Check again' },
+    'no-passcode': { text: `${Platform.OS === 'android' ? 'Set a screen lock' : 'Turn on a passcode'} in Settings to open your expenses.`, button: 'Check again' },
   }[state];
   const page = useAnimatedStyle(() => ({ opacity: shown.value }));
   const symbol = useAnimatedStyle(() => ({ transform: [{ scale: still ? 1 : 0.8 + 0.2 * shown.value }] }));
