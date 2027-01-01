@@ -9,6 +9,7 @@ import '../ui/fonts';
 import { Message } from '../ui/kit.tsx';
 import '../ui/look.ts';
 import { confirm, LockGate, tell, useSettled } from '../ui/lock.tsx';
+import { PHONE } from '../ui/phone.ts';
 import { useMonthEndReminder } from '../ui/reminder';
 import { useSetupLink } from '../ui/setup-link.ts';
 import { ROUTE_SHEET, Stage } from '../ui/system';
@@ -30,25 +31,28 @@ export default function RootLayout() {
 }
 
 /** A pairing link carries the key of a history from before there were accounts. Nothing is replaced, moved or sent without a yes,
- *  and never to a server other than this build's own. */
+ *  and never to a server other than this build's own. Whoever has no such history never hears of links: one that is of no use is
+ *  only mentioned while a history is being moved, when a new link was asked for. */
 function usePairingLink() {
   const { stage, email, movable, keepOldKey, bringIn } = useData();
   const move = async (link: OldKey) => {
     try {
       const answer = await bringIn(link);
       if (answer === 'moved') tell('Your earlier history is here');
-      else tell('Not moved', answer === 'taken' ? 'That history already belongs to another account.' : 'The key in this link no longer works.');
+      else tell('Not moved', answer === 'taken' ? 'That history already belongs to another account.' : 'It can no longer be opened.');
     } catch (e) {
       confirm('Not moved yet', errorText(e), 'Try again', () => void move(link), false);
     }
   };
   useSetupLink((link) => {
-    const keep = () => void keepOldKey(link).catch((e) => tell('Link not used', errorText(e)));
-    if (!link.url || !link.token) tell('This link is incomplete', 'Scan it again.');
-    else if (!sameServer(link.url, SERVER)) tell('This link is for another server', 'It was not used.');
+    const keep = () => void keepOldKey(link).catch((e) => tell('Not moved yet', errorText(e)));
+    const fits = !!link.token && sameServer(link.url, SERVER);
+    if (stage === 'move') {
+      if (fits) confirm('Use the key in this link?', `It replaces the one on this ${PHONE}. Nothing is deleted.`, 'Use it', keep);
+      else tell('This link does not fit', 'It was not used. Open a new pairing link.');
+    } else if (!fits) return;
     else if (stage === 'in') confirm('Bring in your earlier history?', `It will belong to ${email}.`, 'Bring it in', () => void move(link), false);
-    else if (movable) confirm('Use the key in this link?', 'It replaces the one on this phone. Nothing is deleted.', 'Use it', keep);
-    else keep();
+    else if (!movable) keep();
   }, !!stage);
 }
 

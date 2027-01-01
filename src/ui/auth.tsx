@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useRef, useState, type PropsWithChildren } from 'react';
 import { AccessibilityInfo, KeyboardAvoidingView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { authProblem, cleanCode, cleanEmail, passwordProblem, type AuthRoute } from '../account.ts';
+import { ApiError, authProblem, cleanCode, cleanEmail, passwordProblem, type AuthRoute } from '../account.ts';
 import { LABEL } from '../environment.ts';
 import { local } from '../local.ts';
 import { wouldLose } from '../session.ts';
@@ -45,16 +45,19 @@ const FORMS = {
   reset: { title: 'New password', button: 'Set password', busy: 'Setting your password' },
 } satisfies Record<AuthRoute, unknown>;
 
-/** Sign in, create an account, or set a new password with the recovery code. */
-export function AuthForm({ route }: { route: AuthRoute }) {
+/** Sign in, create an account, or set a new password with the recovery code. Signing up with an address that has an account
+ *  turns into signing in, with everything typed still there: the first answer may just have got lost. */
+export function AuthForm({ route: start }: { route: AuthRoute }) {
   const c = useColors();
   const { movable, authenticate } = useData();
+  const [route, setRoute] = useState(start);
+  const exists = route !== start;
   const [email, setEmail] = useState(() => (route === 'signup' ? '' : (local.owner() ?? '')));
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState<{ email?: string | null; code?: string | null; password?: string | null }>({});
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ title: string; next?: string } | null>(null);
   const codeField = useRef<Input>(null);
   const passwordField = useRef<Input>(null);
   const words = FORMS[route];
@@ -72,8 +75,11 @@ export function AuthForm({ route }: { route: AuthRoute }) {
     if (!address || recovery === null || first) return;
     const failed = (e: unknown) => {
       const text = authProblem(route, e);
-      setProblem(text);
-      AccessibilityInfo.announceForAccessibility(text);
+      const taken = route === 'signup' && e instanceof ApiError && e.status === 409;
+      const next = taken ? 'Sign in to it. Settings can make a new recovery code.' : undefined;
+      if (taken) setRoute('signin');
+      setProblem({ title: text, next });
+      AccessibilityInfo.announceForAccessibility(next ? `${text}. ${next}` : text);
       setBusy(false);
     };
     const go = () => {
@@ -90,7 +96,7 @@ export function AuthForm({ route }: { route: AuthRoute }) {
     : route === 'reset' ? 'With your recovery code. You get a new one after this.'
       : route === 'signin' && local.owner() ? 'Sign in again to go on.' : undefined;
   return (
-    <Door title={words.title} line={line} back={fresh}>
+    <Door title={words.title} line={line} back={start !== 'signin'}>
       <View style={{ marginTop: 32, gap: 14 }}>
         <Field
           label="Email" error={wrong.email} value={email} onChangeText={setEmail} editable={!busy} keyboardType="email-address" autoCapitalize="none" spellCheck={false}
@@ -107,12 +113,12 @@ export function AuthForm({ route }: { route: AuthRoute }) {
           textContentType={fresh ? 'newPassword' : 'password'} autoComplete={fresh ? 'new-password' : 'current-password'} passwordRules={fresh ? 'minlength: 10; maxlength: 128;' : undefined}
           returnKeyType="go" onSubmitEditing={submit}
         />
-        {problem && <Notice bad title={problem} />}
+        {problem && <Notice bad title={problem.title}>{problem.next}</Notice>}
         <View style={{ marginTop: 10 }}><Button kind="main" title={busy ? words.busy : words.button} busy={busy} disabled={!email.trim() || !password || (route === 'reset' && !code.trim())} onPress={submit} /></View>
       </View>
       {route === 'signin' && (
         <View style={{ marginTop: 20, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
-          <Button title="Create account" disabled={busy} onPress={() => router.push('/create-account')} />
+          {!exists && <Button title="Create account" disabled={busy} onPress={() => router.push('/create-account')} />}
           <Button title="Forgot password" disabled={busy} onPress={() => router.push('/new-password')} />
         </View>
       )}
