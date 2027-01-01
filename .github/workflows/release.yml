@@ -4,6 +4,7 @@
 name: Release
 run-name: Release ${{ inputs.version }} ${{ inputs.environment }}
 on:
+  push: { branches: [ci-release] } # TEMPORARY
   workflow_dispatch:
     inputs:
       version: { type: string, required: true, description: 'Version, for example 1.2.0' }

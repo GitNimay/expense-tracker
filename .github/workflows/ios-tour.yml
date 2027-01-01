@@ -2,7 +2,9 @@
 # Uses a Mac (and a second one, once, after a native part changed).
 # So far only the first screen. For the others, sign in with `node scripts/demo.ts development --json` and open each.
 name: iOS tour
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push: { branches: [ci-release] } # TEMPORARY
 permissions: { contents: read }
 concurrency: { group: 'ios-tour-${{ github.ref }}', cancel-in-progress: true }
 defaults: { run: { shell: bash } }
