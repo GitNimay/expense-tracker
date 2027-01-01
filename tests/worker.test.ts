@@ -16,6 +16,8 @@ const worker: { fetch(req: Request, env: unknown): Promise<Response> } = (await 
 
 const TOKEN = 'test-token';
 const TOKEN_HASH = createHash('sha256').update(TOKEN).digest('hex');
+// The server of these tests is the one from before accounts: the old access key, which still works.
+const ENV = { TOKEN_HASH, PEPPER: 'ab'.repeat(32), AUTH_LIMIT: { limit: async () => ({ success: true }) } };
 const proxy = await getPlatformProxy<{ DB: any }>({
   configPath: path('../worker/wrangler.jsonc'), persist: false, remoteBindings: false,
 });
@@ -25,7 +27,7 @@ after(() => proxy.dispose());
 const TABLES = { accounts: 'id', imports: 'id', transactions: 'id', import_rows: 'import_id, txn_id' };
 const contents = async (suffix: string) => Object.fromEntries(await Promise.all(Object.entries(TABLES)
   .map(async ([table, key]) => [table, (await db.prepare(`SELECT * FROM ${table}${suffix} ORDER BY ${key}`).all()).results])));
-let migrated: { before: object; old: object; copied: object };
+let migrated: { before: object; old: object; copied: object; people: object };
 before(async () => {
   const migrate = (name: string) => {
     const sql = readFileSync(path(`../worker/migrations/${name}.sql`), 'utf8').replace(/^--.*$/gm, '');
@@ -43,14 +45,17 @@ before(async () => {
   ]);
   const old = await contents('');
   await migrate('0002_categories');
-  migrated = { before: old, old: await contents(''), copied: await contents('_v2') };
+  const copied = await contents('_v2');
+  await migrate('0003_accounts');
+  assert.deepEqual(await contents('_v2'), copied);
+  migrated = { before: old, old: await contents(''), copied, people: await contents('_v3') };
 });
-beforeEach(() => db.batch([db.prepare('DELETE FROM accounts_v2'), db.prepare('DELETE FROM accounts')]));
+beforeEach(() => db.batch(['_v3', '_v2', ''].map((suffix) => db.prepare(`DELETE FROM accounts${suffix}`))));
 
 const raw = (method: string, url: string, init: RequestInit = {}, env: object = {}) =>
   worker.fetch(
     new Request('https://worker.test' + url, { method, headers: { Authorization: `Bearer ${TOKEN}` }, ...init }),
-    { DB: db, TOKEN_HASH, ...env },
+    { DB: db, ...ENV, ...env },
   );
 const send = (method: string, url: string, body?: unknown) =>
   raw(method, url, body === undefined ? {} : { body: JSON.stringify(body) });
@@ -75,6 +80,12 @@ test('the second migration copies every row and leaves the old tables as they we
   assert.deepEqual(Object.values(migrated.copied).map((rows) => rows.length), [1, 2, 3, 4]);
 });
 
+test('the third migration copies every row to the placeholder user', () => {
+  const user_id = '00000000-0000-0000-0000-000000000000';
+  const owned = Object.entries(migrated.before).map(([table, rows]) => [table, rows.map((row: object) => ({ user_id, ...row }))]);
+  assert.deepEqual(migrated.people, Object.fromEntries(owned));
+});
+
 test('many categories change together or not at all', async () => {
   await importOk(request([txn(1), txn(2), txn(3)]));
   const change = (day: number, category: string) => ({ id: txnId(account.id, txn(day)), category });
@@ -89,9 +100,9 @@ test('many categories change together or not at all', async () => {
 test('every category can be stored, and erasing also empties the tables from before the migration', async () => {
   await importOk(request(CATEGORIES.map((category, i) => txn(i + 1, { category }))));
   assert.deepEqual((await snapshot()).txns.map((t) => t.category).reverse(), [...CATEGORIES]);
-  await db.prepare("INSERT INTO accounts VALUES (?, 'HDFC')").bind(account.id).run();
+  for (const table of ['accounts', 'accounts_v2']) await db.prepare(`INSERT INTO ${table} VALUES (?, 'HDFC')`).bind(account.id).run();
   assert.equal((await send('DELETE', '/data')).status, 204);
-  for (const suffix of ['', '_v2']) assert.deepEqual(await contents(suffix), { accounts: [], imports: [], transactions: [], import_rows: [] });
+  for (const suffix of ['', '_v2', '_v3']) assert.deepEqual(await contents(suffix), { accounts: [], imports: [], transactions: [], import_rows: [] });
 });
 
 test('rejects a missing or wrong token before anything else, and fails closed without the secret', async () => {
@@ -103,8 +114,10 @@ test('rejects a missing or wrong token before anything else, and fails closed wi
     assert.equal((await raw('POST', '/imports', { headers, body: 'x'.repeat(600_000) })).status, 401);
   }
   assert.equal((await raw('GET', '/data')).status, 200);
-  for (const bad of [undefined, '', 'short', TOKEN_HASH.toUpperCase()])
+  for (const bad of ['', 'short', TOKEN_HASH.toUpperCase()])
     assert.equal((await raw('GET', '/data', {}, { TOKEN_HASH: bad })).status, 500);
+  // Deleted on purpose, or an environment that never had one: the key opens nothing.
+  assert.equal((await raw('GET', '/data', {}, { TOKEN_HASH: undefined })).status, 401);
 });
 
 test('sets safe headers, and CORS only when DEV_ORIGIN is set', async () => {
@@ -219,7 +232,7 @@ test('a clean import whose rows were all known still protects them', async () =>
 });
 
 test('a failure part-way stores nothing and reveals nothing', async () => {
-  await db.prepare(`CREATE TRIGGER boom BEFORE INSERT ON transactions_v2 WHEN NEW.amount_paise = 300
+  await db.prepare(`CREATE TRIGGER boom BEFORE INSERT ON transactions_v3 WHEN NEW.amount_paise = 300
     BEGIN SELECT RAISE(ABORT, 'secret detail'); END`).run();
   try {
     const res = await send('POST', '/imports', request([txn(1), txn(2), txn(3)]));
@@ -260,26 +273,31 @@ test('stops reading an oversized body, with or without Content-Length', async ()
 });
 
 test('the database has no free-text column', async () => {
-  const { results } = await db.prepare(`SELECT m.name || '.' || c.name AS col FROM sqlite_master m, pragma_table_info(m.name) c
-    WHERE m.type = 'table' AND m.name IN ('accounts_v2', 'imports_v2', 'import_rows_v2', 'transactions_v2') ORDER BY m.name, c.cid`).all();
-  assert.deepEqual(results.map((r: { col: string }) => r.col), [
-    'accounts_v2.id', 'accounts_v2.bank',
-    'import_rows_v2.import_id', 'import_rows_v2.txn_id',
-    'imports_v2.id', 'imports_v2.account_id', 'imports_v2.period_start', 'imports_v2.period_end', 'imports_v2.reconciled', 'imports_v2.imported_at',
-    'transactions_v2.id', 'transactions_v2.account_id', 'transactions_v2.date', 'transactions_v2.amount_paise',
-    'transactions_v2.direction', 'transactions_v2.category', 'transactions_v2.seq',
-  ]);
-  // The database itself refuses text in every other column, whatever the Worker does.
+  const columns = {
+    users: ['id', 'email', 'salt', 'key_hash', 'recovery_hash', 'failed', 'locked_until', 'created_at'],
+    before_accounts: ['only_row', 'user_id'],
+    sessions: ['token_hash', 'user_id', 'expires_at'],
+    accounts_v3: ['user_id', 'id', 'bank'],
+    imports_v3: ['user_id', 'id', 'account_id', 'period_start', 'period_end', 'reconciled', 'imported_at'],
+    import_rows_v3: ['user_id', 'import_id', 'txn_id'],
+    transactions_v3: ['user_id', 'id', 'account_id', 'date', 'amount_paise', 'direction', 'category', 'seq'],
+  };
+  const { results } = await db.prepare(`SELECT m.name AS tbl, c.name AS col FROM sqlite_master m, pragma_table_info(m.name) c
+    WHERE m.type = 'table' AND (m.name LIKE '%_v3' OR m.name IN ('users', 'before_accounts', 'sessions')) ORDER BY m.name, c.cid`).all();
+  const found = Object.groupBy(results as { tbl: string; col: string }[], (r) => r.tbl);
+  assert.deepEqual(Object.fromEntries(Object.entries(found).map(([t, rows]) => [t, rows!.map((r) => r.col)])), columns);
+  // The database itself refuses text in every column, whatever the Worker does.
   await importOk(request([txn(1)]));
-  for (const [table, columns] of Object.entries({
-    accounts: ['id', 'bank'],
-    imports: ['id', 'account_id', 'period_start', 'period_end', 'reconciled', 'imported_at'],
-    import_rows: ['import_id', 'txn_id'],
-    transactions: ['id', 'account_id', 'date', 'amount_paise', 'direction', 'category', 'seq'],
-  }))
-    for (const column of columns)
-      await assert.rejects(db.prepare(`UPDATE ${table}_v2 SET ${column} = 'SWIGGY'`).run(), /constraint|cannot store/i, `${table}.${column}`);
+  await db.prepare("INSERT INTO sessions SELECT ?, id, 0 FROM users").bind('a'.repeat(64)).run();
+  for (const [table, names] of Object.entries(columns))
+    for (const column of names)
+      await assert.rejects(db.prepare(`UPDATE ${table} SET ${column} = 'SWIGGY'`).run(), /constraint|cannot store|mismatch/i, `${table}.${column}`);
   // A category is letters, short, one or two words. Anything that could be a number, an ID or a sentence is refused.
   for (const text of ['swiggy', 'Ravi1', 'Ravi Testwala', 'a@b', 'Rent for april', 'Rent  x', 'Rent ', '', 'Ra', 'Rent\n'])
-    await assert.rejects(db.prepare('UPDATE transactions_v2 SET category = ?').bind(text).run(), /constraint/i, text);
+    await assert.rejects(db.prepare('UPDATE transactions_v3 SET category = ?').bind(text).run(), /constraint/i, text);
+  // An address looks like one, and only the placeholder has none.
+  const add = (email: string | null) => db.prepare("INSERT INTO users (id, email, salt, key_hash, recovery_hash) VALUES (?, ?, ?, ?, ?)")
+    .bind(randomUUID(), email, 'a'.repeat(32), 'a'.repeat(64), 'a'.repeat(64)).run();
+  for (const email of [null, '', 'ravi', 'Ravi@example.com', 'ravi@example', 'a b@example.com', 'a@b@example.com', 'r\u00e4vi@example.com', `${'a'.repeat(250)}@b.co`])
+    await assert.rejects(add(email), /constraint/i, String(email));
 });

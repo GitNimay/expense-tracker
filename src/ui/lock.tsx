@@ -45,6 +45,9 @@ export function confirm(title: string, message: string, action: string, onYes: (
   ], { cancelable: true }); // Android's Back answers no
 }
 
+/** Says something that needs no answer. */
+export const tell = (title: string, message?: string) => (Platform.OS === 'web' ? window.alert([title, message].filter(Boolean).join('\n\n')) : Alert.alert(title, message));
+
 const Hold = createContext<(busy: boolean) => void>(() => {});
 /** Called behind the lock: keeps the light on for a moment longer, so that what it uncovers is a finished screen. */
 export function useSettled(ready: boolean) {

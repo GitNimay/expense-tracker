@@ -1,4 +1,4 @@
 # TEMPORARY: lets the app talk to the invented server on the runner.
 set -e
-sed -i 's#if (/^https:#if (/^https?:#' src/api.ts
-grep -q 'https?:' src/api.ts
+sed -i 's#https://expense-tracker.nimesh[^"]*#http://localhost:8787#' environments.json
+grep -q 'localhost:8787' environments.json

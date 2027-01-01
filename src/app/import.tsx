@@ -19,6 +19,7 @@ import { day, dayLong, plural } from '../ui/format.ts';
 import { success, warning } from '../ui/haptics.ts';
 import { Button, Card, EDGE, Field, Icon, IconButton, ListItem, ListTop, Money, Notice, Rolling, Row, SheetHeader, Stats, T, Tile } from '../ui/kit.tsx';
 import { confirm, whilePicking } from '../ui/lock.tsx';
+import { PHONE } from '../ui/phone.ts';
 import { ICONS, useColors } from '../ui/theme.ts';
 import { CategorySheet, TxnRow } from '../ui/txns.tsx';
 
@@ -32,7 +33,6 @@ type Step =
   | { at: 'done'; result: ImportResult & { improved: number }; account: string; added: { in: number; out: number } | null };
 
 const NEW = 'new';
-const PHONE = Platform.OS === 'android' ? 'phone' : 'iPhone';
 const TYPES = ['application/pdf', 'text/csv', 'text/comma-separated-values', 'text/plain', 'text/tab-separated-values'];
 // Android shows files as whoever saved them called them, and a .csv is often one of these. Anything else is refused once it is picked.
 if (Platform.OS === 'android') TYPES.push('application/vnd.ms-excel', 'application/octet-stream');
