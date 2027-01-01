@@ -1,52 +1,73 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import type { CategoryChange, ImportRequest, ImportResult, Snapshot } from './contract.ts';
+import { ApiError, type AuthRoute, type OldKey } from './account.ts';
+import type { CategoryChange, ImportRequest, ImportResult, Session, Snapshot } from './contract.ts';
+import { SERVER as BUILT_IN } from './environment.ts';
 
-export type Connection = { url: string; token: string };
-const KEY = 'connection';
-// Web exists only to check the UI on a PC; the iPhone app always uses the Keychain.
+// Web exists only to check the UI on a PC, against `npm run worker:dev`. The app on a phone always uses the Keychain or Keystore.
 const web = Platform.OS === 'web';
+export const SERVER = web && __DEV__ ? 'http://localhost:8787' : BUILT_IN;
 const opts = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
-export async function getConnection(): Promise<Connection | null> {
-  const raw = web ? sessionStorage.getItem(KEY) : await SecureStore.getItemAsync(KEY, opts);
-  return raw ? JSON.parse(raw) : null;
+function secret<T>(key: string) {
+  return {
+    async get(): Promise<T | null> {
+      const raw = web ? sessionStorage.getItem(key) : await SecureStore.getItemAsync(key, opts);
+      return raw ? JSON.parse(raw) : null;
+    },
+    async set(value: T | null) {
+      if (web) return value ? sessionStorage.setItem(key, JSON.stringify(value)) : sessionStorage.removeItem(key);
+      return value ? SecureStore.setItemAsync(key, JSON.stringify(value), opts) : SecureStore.deleteItemAsync(key, opts);
+    },
+  };
 }
-export async function saveConnection(c: Connection | null) {
-  if (c) checkUrl(c.url);
-  if (web) return c ? sessionStorage.setItem(KEY, JSON.stringify(c)) : sessionStorage.removeItem(KEY);
-  return c ? SecureStore.setItemAsync(KEY, JSON.stringify(c), opts) : SecureStore.deleteItemAsync(KEY, opts);
-}
+/** Holds the recovery code too, until it has been saved. */
+export const session = secret<Session>('session');
+/** Written by versions before there were accounts, and by a pairing link. */
+export const oldKey = secret<OldKey>('connection');
 
-/** Only https://host[:port]. An "@" could otherwise make a hostile address look like yours. */
-function checkUrl(url: string) {
-  if (/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(url)) return;
-  if (web && __DEV__ && /^http:\/\/localhost:\d+\/?$/.test(url)) return;
-  throw new Error('The server address must look like https://name.workers.dev');
-}
+let ended = () => {};
+/** Called when the server no longer knows this phone's session. */
+export const onSessionEnd = (tell: () => void) => { ended = tell; };
 
-async function call<T>(method: string, path: string, body?: unknown, connection?: Connection): Promise<T> {
-  const c = connection ?? (await getConnection());
-  if (!c) throw new Error('This phone is not connected yet.');
-  checkUrl(c.url);
+async function send<T>(method: string, path: string, body?: unknown, token?: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(c.url.replace(/\/$/, '') + path, {
+    res = await fetch(SERVER + path, {
       method,
-      headers: { Authorization: `Bearer ${c.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error("Can't reach your server. Check your internet connection and try again.");
+    throw new ApiError(0);
   }
-  if (res.status === 401) throw new Error('Your access key was not accepted. Connect this phone again in Settings.');
-  if (!res.ok) throw new Error(`The server could not complete this (error ${res.status}). Nothing was lost; try again.`);
+  if (!res.ok) throw new ApiError(res.status, res.headers.get('Retry-After'));
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** As whoever is signed in. An answer that comes after they left is thrown away: it must not reach the next person.
+ *  `checks`: the request carries a secret of its own, so a 401 may be about that and not about the session. */
+async function call<T>(method: string, path: string, body?: unknown, checks = false): Promise<T> {
+  const token = (await session.get())?.token;
+  if (!token) throw new ApiError(401);
+  const still = async () => (await session.get())?.token === token;
+  try {
+    const answer = await send<T>(method, path, body, token);
+    if (!(await still())) throw new ApiError(401);
+    return answer;
+  } catch (e) {
+    if (!checks && e instanceof ApiError && e.status === 401 && (await still())) {
+      await session.set(null);
+      ended();
+    }
+    throw e;
+  }
+}
+/** After a 401 to a request with a secret: returns if that was wrong, and throws if it was the session. */
+const stillSignedIn = () => call<unknown>('GET', '/auth/me');
+
 export const api = {
-  /** Pass a connection to test it before saving. */
-  load: (c?: Connection) => call<Snapshot>('GET', '/data', undefined, c),
+  load: () => call<Snapshot>('GET', '/data'),
   import: (r: ImportRequest) => call<ImportResult>('POST', '/imports', r),
   undoImport: (id: string) => call<void>('DELETE', `/imports/${encodeURIComponent(id)}`),
   /** All of them or none, up to 3000 at once; a longer list goes in parts, and sending it again is harmless. */
@@ -54,4 +75,31 @@ export const api = {
     for (let i = 0; i < changes.length; i += 3000) await call<void>('PATCH', '/transactions', changes.length === 1 ? changes[0] : { changes: changes.slice(i, i + 3000) });
   },
   eraseAll: () => call<void>('DELETE', '/data'),
+
+  authenticate: (route: AuthRoute, body: { email: string; key: string; recoveryCode?: string }) => send<Session>('POST', `/auth/${route}`, body),
+  signOut: (token: string) => send<void>('POST', '/auth/signout', undefined, token),
+  /** Moves the history from before accounts into this one. Asking twice is harmless. */
+  async claim(accessKey: string): Promise<'moved' | 'taken' | 'wrong'> {
+    try {
+      await call<void>('POST', '/auth/claim', { accessKey }, true);
+      return 'moved';
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : null;
+      if (status === 409) return 'taken';
+      if (status === 401) await stillSignedIn();
+      else if (status !== 400) throw e; // 400: not a key at all
+      return 'wrong';
+    }
+  },
+  /** False if the password was wrong. */
+  async deleteAccount(key: string): Promise<boolean> {
+    try {
+      await call<void>('DELETE', '/account', { key }, true);
+      return true;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) throw e;
+      await stillSignedIn();
+      return false;
+    }
+  },
 };

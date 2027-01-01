@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": {
+    "modules": ["StretchKeyModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.stretchkey.StretchKeyModule"]
+  }
+}

@@ -42,6 +42,7 @@ export const ICONS = {
   up: icon('arrow.up', 'arrow_upward'), down: icon('arrow.down', 'arrow_downward'), apart: icon('arrow.up.arrow.down', 'swap_vert'),
   in: icon('arrow.down.left', 'south_west'), out: icon('arrow.up.right', 'north_east'), moved: icon('arrow.left.arrow.right', 'swap_horiz'), repeat: icon('repeat', 'repeat'), more: icon('ellipsis', 'more_horiz'),
   bank: icon('building.columns.fill', 'account_balance'), phone: icon('iphone', 'smartphone'), cloud: icon('cloud.fill', 'cloud'), link: icon('link', 'link'), export: icon('square.and.arrow.up', 'ios_share'), trash: icon('trash.fill', 'delete'),
+  person: icon('person.crop.circle.fill', 'account_circle'), leave: icon('rectangle.portrait.and.arrow.right', 'logout'), show: icon('eye', 'visibility'), hide: icon('eye.slash', 'visibility_off'),
 } satisfies Record<string, IconName>;
 
 type Look = { icon: IconName; light: string; dark: string };

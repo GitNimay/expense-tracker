@@ -6,4 +6,4 @@ export function useReminder() {
   const [on, set] = useState(false);
   return { on, denied: false, set };
 }
-export const useMonthEndReminder = () => {};
+export const useMonthEndReminder = (_signedIn: boolean | undefined, _snapshot: unknown) => {};
