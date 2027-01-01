@@ -8,6 +8,16 @@ const DOMAINS = ['root', 'file', 'database', 'sharedpref', 'external', 'device_r
 const nothing = (tag) => `  <${tag}>\n${DOMAINS.map((d) => `    <exclude domain="${d}" path="." />`).join('\n')}\n  </${tag}>`;
 const RULES = `<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules>\n${nothing('cloud-backup')}\n${nothing('device-transfer')}\n</data-extraction-rules>\n`;
 
+// All the app may ask for. Libraries bring some twenty more (badges on launchers, push, shared storage), and would with every update:
+// "removeAll" refuses whatever is not listed here, so a library that needs another one fails until it is added.
+// The two for shared storage come from expo-file-system after this has run: app.json blocks them.
+const PERMISSIONS = [
+  'android.permission.INTERNET',
+  'android.permission.USE_BIOMETRIC', 'android.permission.USE_FINGERPRINT', // the lock; the second until Android 8.1
+  'android.permission.POST_NOTIFICATIONS', 'android.permission.RECEIVE_BOOT_COMPLETED', // the reminder, also after a restart
+  '${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION', // the app's own, which keeps other apps away
+];
+
 /** The canvas of src/ui/theme.ts, so that the window is never another colour than the first screen. */
 const CANVAS = { name: 'canvas', day: '#ffffff', night: '#000000' };
 const colour = (value) => (config) => {
@@ -17,6 +27,8 @@ const colour = (value) => (config) => {
 
 module.exports = (config) => {
   config = withAndroidManifest(config, (config) => {
+    AndroidConfig.Manifest.ensureToolsAvailable(config.modResults);
+    config.modResults.manifest['uses-permission'] = [{ $: { 'tools:node': 'removeAll' } }, ...PERMISSIONS.map((name) => ({ $: { 'android:name': name } }))];
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults).$;
     app['android:usesCleartextTraffic'] = 'false';
     app['android:fullBackupContent'] = 'false'; // Android 11 and older

@@ -17,12 +17,14 @@ class StretchKeyModule : Module() {
     Name("StretchKey")
 
     AsyncFunction("stretch") Coroutine { password: String, salt: String, rounds: Int ->
-      withContext(Dispatchers.Default) {
-        Base64.encodeToString(pbkdf2(password.toByteArray(Charsets.UTF_8), salt.toByteArray(Charsets.UTF_8), rounds), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-      }
+      withContext(Dispatchers.Default) { stretch(password, salt, rounds) }
     }
   }
 }
+
+/** Apart from the module, so that the test on an emulator (src/androidTest) can run it. */
+internal fun stretch(password: String, salt: String, rounds: Int): String =
+  Base64.encodeToString(pbkdf2(password.toByteArray(Charsets.UTF_8), salt.toByteArray(Charsets.UTF_8), rounds), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
 /** Written out, because SecretKeyFactory takes characters and leaves it to the phone which bytes they become.
  *  32 bytes are exactly one block of PBKDF2-HMAC-SHA256. */

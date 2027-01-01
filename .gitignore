@@ -59,6 +59,7 @@ yarn-error.*
 !tests/fixtures/hdfc-locked.pdf
 !tests/fixtures/hdfc-long.pdf
 !tests/fixtures/hdfc-tampered.pdf
+!tests/fixtures/hdfc-turned.pdf
 !tests/fixtures/hdfc.csv
 !tests/fixtures/hdfc.expected.json
 !tests/fixtures/hdfc.pdf

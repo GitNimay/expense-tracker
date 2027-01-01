@@ -1,5 +1,6 @@
 # Run by hand, or called by another workflow: what the Android app's own PDF reader (modules/pdf-text/android) makes of the invented
 # statements in tests/fixtures, on an emulator, and whether the app's parser gets the right rows from it. Like pdfkit.yml for iOS.
+# Also whether modules/stretch-key makes the keys in docs/accounts.md, and how long that takes.
 name: Android PDF words
 on: { workflow_dispatch: , workflow_call: , push: { branches: [android-native] } }
 permissions: { contents: read }
@@ -23,10 +24,10 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v5
         with: { cache-read-only: false }
-      - name: Build the module and its test
+      - name: Build the modules and their tests
         run: |
           npx expo prebuild -p android --no-install
-          cd android && ./gradlew :pdf-text:assembleDebugAndroidTest -PreactNativeArchitectures=x86_64 --console=plain -q
+          cd android && ./gradlew :pdf-text:assembleDebugAndroidTest :stretch-key:assembleDebugAndroidTest -PreactNativeArchitectures=x86_64 --console=plain -q
       - name: Let the emulator use the processor
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

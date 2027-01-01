@@ -1,8 +1,9 @@
 """Writes tests/fixtures: wholly invented statements (made-up people, numbers that are obviously fake).
-Needs: pip install reportlab pypdf.  Run: python scripts/make-fixtures.py"""
+Needs: pip install reportlab pypdf[crypto].  Run: python scripts/make-fixtures.py"""
 import csv, io, json
 from pathlib import Path
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfReader, PdfWriter, Transformation
+from pypdf.generic import RectangleObject
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
@@ -127,6 +128,17 @@ hdfc("hdfc-tampered.pdf", HDFC, tamper=20)  # one amount is 1 rupee off; its bal
 writer = PdfWriter(clone_from=PdfReader(OUT / "hdfc.pdf"))
 writer.encrypt("TEST1234", algorithm="RC4-128")
 writer.write(OUT / "hdfc-locked.pdf")
+# Lies sideways, upside down and on its other side in the file, inside a larger sheet, and is turned and cropped for the reader. Locked
+# with the newest cipher.
+writer = PdfWriter(clone_from=PdfReader(OUT / "hdfc.pdf"))
+for i, page in enumerate(writer.pages):
+    turn = (i % 3 + 1) * 90
+    w, h = (H, W) if turn % 180 else (W, H)
+    page.add_transformation(Transformation().rotate(turn).translate(50 + (0 if turn == 270 else w), 30 + (0 if turn == 90 else h)))
+    page.mediabox, page.cropbox = RectangleObject((0, 0, w + 100, h + 60)), RectangleObject((50, 30, 50 + w, 30 + h))
+    page.rotation = turn
+writer.encrypt("TEST1234", algorithm="AES-256")
+writer.write(OUT / "hdfc-turned.pdf")
 
 # The layouts genuine statements have, as public parsers describe them (raptar231/indian-bank-statement-parser, tests/fixtures/hdfc).
 LONG = []

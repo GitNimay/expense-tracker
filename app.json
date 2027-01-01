@@ -17,12 +17,7 @@
       "package": "com.personal.expensetracker",
       "adaptiveIcon": { "foregroundImage": "./assets/android/icon-bars.png", "monochromeImage": "./assets/android/icon-bars.png", "backgroundColor": "#101621" },
       "allowBackup": false,
-      "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.VIBRATE"
-      ]
+      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
     },
     "web": { "favicon": "./assets/favicon.png", "output": "single" },
     "experiments": { "reactCompiler": true },

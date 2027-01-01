@@ -18,15 +18,16 @@ const statement = (name: string, pdf: PdfResult) => {
   return result?.status === 'ok' ? result.statement : assert.fail();
 };
 
-for (const [name, rows] of [['hdfc', 'hdfc'], ['hdfc-long', 'hdfc-long'], ['hdfc-card', 'hdfc-card'], ['hdfc-card-new', 'hdfc-card'], ['icici', 'icici'], ['hdfc-combined', 'hdfc'], ['hdfc-locked', 'hdfc']]) {
+for (const [name, rows] of [['hdfc', 'hdfc'], ['hdfc-long', 'hdfc-long'], ['hdfc-card', 'hdfc-card'], ['hdfc-card-new', 'hdfc-card'], ['icici', 'icici'], ['hdfc-combined', 'hdfc'], ['hdfc-locked', 'hdfc'], ['hdfc-turned', 'hdfc']]) {
   const all = read(`${name}.pdf`);
-  const s = statement(name, name === 'hdfc-locked' ? all.right : all.none);
+  const s = statement(name, all.none.status === 'needs_password' ? all.right : all.none);
   assert.deepEqual(s.txns.map((t) => [t.date, t.amountPaise, t.direction]), expected(rows).rows, name);
   assert.equal(s.reconciled, true, name);
   console.log(`${name}: ${s.txns.length} rows as expected, and they add up`);
 }
 assert.equal(statement('hdfc-tampered', read('hdfc-tampered.pdf').none).reconciled, false);
-const locked = read('hdfc-locked.pdf');
-assert.deepEqual([locked.none, locked.wrong], [{ status: 'needs_password' }, { status: 'wrong_password' }]);
+for (const name of ['hdfc-locked.pdf', 'hdfc-turned.pdf']) {
+  assert.deepEqual([read(name).none, read(name).wrong], [{ status: 'needs_password' }, { status: 'wrong_password' }], name);
+}
 assert.deepEqual(read('damaged').none, { status: 'unreadable' });
-console.log('hdfc-tampered: noticed. hdfc-locked: asks for a password, refuses a wrong one. Not a PDF: unreadable');
+console.log('hdfc-tampered: noticed. hdfc-locked and hdfc-turned: ask for a password, refuse a wrong one. Not a PDF: unreadable');

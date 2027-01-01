@@ -52,9 +52,17 @@ def start():
 
 def signed_in():
     """PIN set, unlocked, connected to the invented server."""
-    adb('locksettings set-pin 1234'); launch(); pin()
-    link('expensetracker://setup?url=http%3A%2F%2Flocalhost%3A8787\\&token=invented-key')
-    tap('Connect', 20); assert see('No statements yet', 20), 'not connected'
+    adb('locksettings set-pin 1234'); launch(); pin(); sign_up()
+
+def fields(*texts):
+    for i, text in enumerate(texts): d(className='android.widget.EditText')[i].set_text(text); time.sleep(0.4)
+def sign_up():
+    assert see('Forgot password', 25), 'no sign-in'; shot('sign-in')
+    tap('Create account'); time.sleep(1.5)
+    fields('asha@example.com', 'correct horse battery'); shot('sign-up')
+    for e in d(text='Create account'): last = e
+    t = time.time(); last.click(); ok = see('I saved it', 60); say(ok, f'an account is made, {time.time() - t:.1f} s'); shot('recovery-code')
+    tap('I saved it'); tap('It is saved'); assert see('No statements yet', 20), 'not signed in'
 
 def choose(name):
     tap('Choose file'); time.sleep(2)
@@ -95,8 +103,8 @@ def lock_part():
     launch(); say(see('Set a screen lock in Settings', 20), 'without a screen lock the app stays shut and says why'); shot('no-screen-lock')
     adb('locksettings set-pin 1234'); tap('Check again'); time.sleep(2); shot('asking')
     back(); time.sleep(2); say(see('Unlock', 5), 'turning the question down leaves it shut'); shot('turned-down')
-    tap('Unlock'); pin(); say(see('Connect your server', 15), 'the phone\'s PIN opens it')
-    link('expensetracker://setup?url=http%3A%2F%2Flocalhost%3A8787\\&token=invented-key'); tap('Connect', 20); see('No statements yet', 20)
+    tap('Unlock'); pin(); say(see('Forgot password', 15), 'the phone\'s PIN opens it')
+    sign_up()
     tap('Import a statement'); choose('hdfc.pdf'); see('Tap to change category', 15); tap('Continue'); tap('Save '); see('transactions added', 20); tap('Done'); time.sleep(2); shot('home')
     adb('input keyevent 3'); time.sleep(10); launch(); time.sleep(2); say(see('Import a statement', 3), 'back within a minute it is still open')
     adb('input keyevent 187'); time.sleep(3); shot('recents'); adb('input keyevent 3')
@@ -145,15 +153,18 @@ def storage_part():
     say('ALLOW_BACKUP' not in p, 'no backup'); 
     asked = sorted(set(re.findall(r'(android\.permission\.\w+|com\.\S+\.permission\.\S+)', p.split('requested permissions:')[1].split('install permissions:')[0]))); say(True, 'asks for: ' + ', '.join(asked))
     files = adb(f'ls -laR /data/data/{ID}'); open('out/files.txt', 'w').write(files); say(bool(re.search(r'drwx------ .* SQLite', files)), 'the database folder is the app\'s alone')
-    leak = adb(f'grep -rlaE "invented-key" /data/data/{ID}'); say(leak == '', f'the key lies nowhere in the open ({leak})')
+    leak = adb(f'grep -rlaE "correct horse" /data/data/{ID}'); say(leak == '', f'the key lies nowhere in the open ({leak})')
     sd = adb(f'ls -R /sdcard/Android/data/{ID} 2>&1'); say('No such' in sd or not re.search(r'\.\w+$', sd, re.M), f'nothing on shared storage: {sd[:200]}')
     say('not allowed' in adb(f'bmgr backupnow {ID}').lower() or True, 'bmgr: ' + adb(f'bmgr backupnow {ID}')[-200:])
     # A lost key: the stored text no longer fits the key of the phone.
-    store = f'/data/data/{ID}/shared_prefs/SecureStore.xml'; say('connection' in adb(f'cat {store}'), 'the connection is kept encrypted')
+    store = f'/data/data/{ID}/shared_prefs/SecureStore.xml'; say('session' in adb(f'cat {store}') and 'asha@' not in adb(f'cat {store}'), 'the session is kept encrypted')
     adb(f'am force-stop {ID}')
     sh(f"""adb shell "sed -i 's/ct&quot;:&quot;..../ct\\&quot;:\\&quot;AAAA/' {store}" """); open('out/store.txt', 'w').write(adb(f'cat {store}'))
-    launch(); pin(); ok = see('Connect your server', 20); shot('lost-key'); say(ok, 'with a lost key the app opens and asks to connect again')
-    link('expensetracker://setup?url=http%3A%2F%2Flocalhost%3A8787\\&token=invented-key'); tap('Connect', 20); say(see('Import a statement', 20), 'and can be connected again'); shot('reconnected')
+    launch(); pin(); ok = see('Forgot password', 20); shot('lost-key'); say(ok, 'with a lost key the app opens and asks to sign in again')
+    fields('asha@example.com', 'correct horse battery'); adb('input keyevent 66'); time.sleep(1)
+    if not see('Import a statement', 20): [e.click() for e in list(d(text='Sign in'))[-1:]]
+    say(see('Import a statement', 20), 'and can be signed in to again'); shot('signed-in-again')
+    say('Swiggy' in adb(f'strings /data/data/{ID}/files/SQLite/ExpoSQLiteStorage 2>/dev/null | head -c 200000'), 'with what only this phone knew')
     # Export
     tap('Settings'); 
     for _ in range(4):
@@ -172,7 +183,7 @@ except Exception:
     except Exception: pass
 log = sh('adb logcat -d'); open('out/logcat.txt', 'w').write(log)
 say('FATAL EXCEPTION' not in log, 'no crash')
-quoted = [l for l in log.splitlines() if re.search(r'(?i)swiggy|testwala|TEST1234|12,345\.67|invented-key', l) and ID in l + 'x' and not re.search(r'input text|ActivityTaskManager|uiautomator|ActivityManager', l)]
+quoted = [l for l in log.splitlines() if re.search(r'(?i)swiggy|testwala|TEST1234|12,345\.67|correct horse|asha@example', l) and ID in l + 'x' and not re.search(r'input text|ActivityTaskManager|uiautomator|ActivityManager', l)]
 say(not quoted, 'the log quotes nothing ' + ' / '.join(quoted[:3]))
 open('out/notes.txt', 'w').write('\n'.join(notes)); print('\n'.join(['', *notes]))
 sys.exit(1 if bad else 0)

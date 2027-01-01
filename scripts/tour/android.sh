@@ -5,7 +5,8 @@ mode=$1
 tools=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
 id=$("$tools/aapt2" dump packagename app.apk)
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$HOME/.maestro/bin:$PATH"
-mkdir -p out
+export ANDROID_AVD_HOME=$HOME/.android/avd # left alone, avdmanager and the emulator look in different places
+mkdir -p out "$ANDROID_AVD_HOME"
 
 sudo chmod 666 /dev/kvm
 image='system-images;android-36;google_apis;x86_64'

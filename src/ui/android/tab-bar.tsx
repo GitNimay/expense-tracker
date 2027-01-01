@@ -15,7 +15,7 @@ const TABS: Record<string, { label: string; icon: IconName; least: number }> = {
   '(summary)': { label: 'Home', icon: ICONS.home, least: 60 }, dashboard: { label: 'Dashboard', icon: ICONS.dashboard, least: 84 }, spending: { label: 'Spending', icon: ICONS.spending, least: 77 },
   invest: { label: 'Invest', icon: ICONS.invest, least: 61 }, history: { label: 'Activity', icon: ICONS.activity, least: 68 },
 };
-const HIGH = 62, SIDE = 21, INSET = 4, LAP = 8, SMALL = 62, TAB_ICON = 20;
+const HIGH = 62, SIDE = 21, INSET = 4, LAP = 8, SMALL = 62, TAB_ICON = 30;
 const MOVE = { duration: 420, dampingRatio: 0.85 };
 
 /** What the glass shows a blurred picture of: the section in view. */
