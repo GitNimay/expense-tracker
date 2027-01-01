@@ -1,10 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { addMonths, dataThrough, monthsPresent } from '../analytics.ts';
-import { stageOf, type OldKey } from '../account.ts';
-import { api, oldKey, onSessionEnd } from '../api.ts';
+import { api, getConnection, saveConnection, type Connection } from '../api.ts';
 import { txnId, type Account, type Category, type CategoryChange, type ImportRequest, type Snapshot, type StoredTxn } from '../contract.ts';
 import { local } from '../local.ts';
-import * as account from '../session.ts';
 import { CARD_PAYMENT, GENERIC } from '../statement/categorize.ts';
 import { learnKey, mislabelled, others, reread, ruleKey } from '../statement/classify.ts';
 import type { MerchantRules, ParsedTxn } from '../statement/types.ts';
@@ -37,8 +35,7 @@ async function correctOldLabels({ txns }: Snapshot): Promise<CategoryChange[]> {
 }
 
 function useStore() {
-  const [now, setNow] = useState<account.Who>(); // undefined until the Keychain has been read
-  const [unreadable, setUnreadable] = useState(false);
+  const [connection, setConnection] = useState<Connection | null>();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [phone, setPhone] = useState(onPhone);
   const [error, setError] = useState<string | null>(null);
@@ -70,30 +67,18 @@ function useStore() {
     return s;
   }, [refresh]);
 
-  /** Reads who is signed in and shows what is theirs, and only that. Every start and every change of person goes through here. */
-  const sync = useCallback(() => account.who().then((next) => {
-    setUnreadable(false);
-    const inside = stageOf(next.session, next.old) === 'in';
-    // What was there last time is shown at once, and brought up to date behind it.
-    const last = inside ? local.snapshot() : null;
-    setSnapshot(last?.snapshot ?? null);
-    setLoadedAt(last?.at ?? 0);
-    setMonth(null);
-    setError(null);
-    setPhone(onPhone());
-    setNow(next);
-    if (inside) void (last ? refresh() : reload());
-  }, () => setUnreadable(true)), [refresh, reload]);
   useEffect(() => {
-    onSessionEnd(() => void sync());
-    void sync();
-    return () => onSessionEnd(() => {});
-  }, [sync]);
-  const moveHistory = useCallback(async () => {
-    const answer = await account.moveHistory();
-    if (answer === 'moved') await sync();
-    return answer;
-  }, [sync]);
+    getConnection().then((c) => {
+      // What was there last time is shown at once, and brought up to date behind it.
+      const last = c && local.snapshot();
+      if (last) {
+        setSnapshot(last.snapshot);
+        setLoadedAt(last.at);
+      }
+      setConnection(c);
+      if (c) void (last ? refresh() : reload());
+    }, () => setConnection(null));
+  }, [refresh, reload]);
   useEffect(() => { if (snapshot) local.setSnapshot(snapshot, loadedAt); }, [snapshot, loadedAt]);
 
   const txns = snapshot?.txns;
@@ -103,48 +88,19 @@ function useStore() {
   const month = picked && picked >= oldest && picked <= newest ? picked : newest;
 
   return {
-    /** What to show (src/account.ts); undefined while that is being found out, or cannot be: `unreadable`. */
-    stage: now && stageOf(now.session, now.old), unreadable, sync,
-    email: now?.session?.email, recoveryCode: now?.session?.recoveryCode,
-    /** There is a key from before accounts on this phone, and so a history to move. */
-    movable: !!now?.old,
-    snapshot, ...phone, error, loading, loadedAt, reload,
+    connection, snapshot, ...phone, error, loading, loadedAt, reload,
     months, month, setMonth,
     earlier: month > oldest ? addMonths(month, -1) : null,
     later: month < newest ? addMonths(month, 1) : null,
     asOf: dataThrough(snapshot?.imports ?? [], localDate()),
 
-    async authenticate(...typed: Parameters<typeof account.authenticate>) {
-      await account.authenticate(...typed);
-      await sync();
-    },
-    codeSaved: () => account.codeSaved().then(sync),
-    moveHistory,
-    leaveHistory: () => account.leaveHistory().then(sync),
-    changeAccount: () => account.changeAccount().then(sync),
-    signOut: () => account.signOut().then(sync),
-    /** False if the password was wrong. */
-    async deleteAccount(password: string) {
-      const done = await account.deleteAccount(password);
-      if (done) await sync();
-      return done;
-    },
-    /** False if the password was wrong. */
-    async newRecoveryCode(password: string) {
-      const done = await account.newRecoveryCode(password);
-      if (done) await sync();
-      return done;
-    },
-    /** A pairing link, before signing in: its key waits for the account. */
-    async keepOldKey(link: OldKey) {
-      await oldKey.set(link);
-      await sync();
-    },
-    /** A pairing link, when already signed in. */
-    async bringIn(link: OldKey) {
-      const answer = await account.claim(link);
-      if (answer === 'moved') await reload();
-      return answer;
+    /** Tests the connection, then saves it. Throws words fit to show. */
+    async connect(c: Connection) {
+      const s = await api.load(c);
+      await saveConnection(c);
+      setMonth(null);
+      show(s);
+      setConnection(c);
     },
     /** The other payments to the same merchant or payee that recategorise(t, category, true) would change too. */
     others: (t: StoredTxn, category: Category) => others(t, category, snapshot?.txns ?? [], phone),
@@ -206,9 +162,21 @@ function useStore() {
       local.setName(id, name.trim().slice(0, 30));
       setPhone(onPhone());
     },
-    /** Server first: if that fails, nothing has changed and it can be tried again. */
-    eraseAll: () => account.eraseAll().then(sync),
+    /** Server first: if that fails, the phone keeps its key and the erase can be tried again. */
+    async eraseAll() {
+      await api.eraseAll();
+      await forget();
+    },
+    forget,
   };
+
+  async function forget() {
+    local.clear();
+    await saveConnection(null);
+    setSnapshot(null);
+    setMonth(null);
+    setConnection(null);
+  }
 }
 
 const Store = createContext<ReturnType<typeof useStore> | null>(null);

@@ -1,65 +1,53 @@
-# Every push builds an unsigned .ipa to sideload with a free Apple ID. Two parts, so that it is quick:
-#   the app code (JavaScript, images) is bundled on Linux, next to the checks: a minute or two;
+# The iPhone app as an unsigned .ipa, to sideload with a free Apple ID. Two parts, so that it is quick:
+#   the app code (JavaScript, images) is bundled on Linux: a minute or two;
 #   the shell (everything compiled for iOS) is kept as a release, named after a fingerprint of all that goes into it.
-# Only when that fingerprint changes (a native library, app.json, modules/) is a Mac needed: Actions > iOS app > Run workflow.
-# macOS minutes count 10x on GitHub Free, so a push never starts one by itself.
+# One shell serves every environment and version: pack-ios.py writes those in while packing.
+# Only when that fingerprint changes (a native library, app.json, modules/) is a Mac needed. `compile` says whether it may start
+# one: by hand and for a release yes, for a push no (macOS minutes count 10x if this repository is ever private).
 name: iOS app
 on:
-  push: { branches: [main], paths-ignore: ['**.md', 'worker/**'] }
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      simulator: { type: boolean, default: false, description: 'Also launch it in a simulator and take a picture' }
+      environment: { type: string, required: true }
+      version: { type: string, required: true }
+      build: { type: string, required: true }
+      compile: { type: boolean, required: true }
+      sdk: { type: string, default: iphoneos, description: 'Or iphonesimulator' }
 permissions: { contents: read }
-concurrency: { group: 'ios-${{ github.event_name }}', cancel-in-progress: true }
+defaults: { run: { shell: bash } }
 env:
   EXPO_NO_TELEMETRY: 1
-  WRANGLER_SEND_METRICS: false
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
+  SDK: ${{ inputs.sdk }}
   XCODE: '26.6' # Expo SDK 58 needs 26.4 or newer
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - &checkout
-        uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - &node
-        uses: actions/setup-node@v7
-        with: { node-version: 24, package-manager-cache: false }
-      - &modules
-        id: modules
-        uses: actions/cache@v6
-        with: { path: node_modules, key: "modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}" }
-      - &install
-        if: steps.modules.outputs.cache-hit != 'true'
-        run: npm ci
-      - run: |
-          npm run typecheck & types=$!
-          npm test & tests=$!
-          wait $types; wait $tests
-
   code:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs: { shell: '${{ steps.shell.outputs.name }}', missing: '${{ steps.shell.outputs.missing }}' }
+    outputs: { shell: '${{ steps.shell.outputs.name }}', there: '${{ steps.shell.outputs.there }}' }
     steps:
-      - *checkout
-      - *node
-      - *modules
-      - *install
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
       - name: Which shell, and is it there
         id: shell
+        env: { COMPILE: '${{ inputs.compile }}' }
         run: |
           name="shell-$(npx fingerprint fingerprint:generate --platform ios | jq -er '.hash[0:12]')-xcode$XCODE"
-          have=$(gh release view "$name" --json assets --jq '[.assets[].name | rtrimstr(".zip")]' 2> /dev/null || echo '[]')
-          missing=$(jq -cn --argjson have "$have" --argjson want '${{ inputs.simulator && '["iphoneos","iphonesimulator"]' || '["iphoneos"]' }}' '$want - $have')
-          printf 'name=%s\nmissing=%s\n' "$name" "$missing" | tee -a "$GITHUB_OUTPUT"
+          there=$(gh release view "$name" --json assets --jq "any(.assets[]; .name == \"$SDK.zip\")" 2> /dev/null || echo false)
+          printf 'name=%s\nthere=%s\n' "$name" "$there" | tee -a "$GITHUB_OUTPUT"
+          [ "$there" = true ] || [ "$COMPILE" = true ] || {
+            echo '::warning title=No .ipa from this push::A native part changed. Run Actions > CI > Run workflow on this branch: that compiles it on a Mac first.'
+            echo "### No .ipa from this push
+          A native part of the iPhone app changed, and \`$name\` has not been compiled yet. Press Run workflow under Actions > CI, on this
+          branch: that compiles it on a Mac once (20 to 40 minutes). Pushes after that are quick again." >> "$GITHUB_STEP_SUMMARY"
+          }
       - uses: actions/cache@v6
-        with: { path: /tmp/metro-cache, key: 'metro-${{ github.sha }}', restore-keys: metro- }
+        with: { path: /tmp/metro-cache, key: 'metro-ios-${{ inputs.environment }}-${{ github.sha }}', restore-keys: 'metro-ios-${{ inputs.environment }}-' }
       - name: Bundle
+        env: { EXPO_PUBLIC_ENVIRONMENT: '${{ inputs.environment }}' }
         run: |
           mkdir js
           npx expo export:embed --platform ios --dev false --entry-file "$PWD/node_modules/expo-router/entry.js" --bundle-output main.js --assets-dest js
@@ -69,34 +57,33 @@ jobs:
 
   shell:
     needs: code
-    if: needs.code.outputs.missing != '[]' && github.event_name == 'workflow_dispatch'
-    strategy: { matrix: { sdk: '${{ fromJson(needs.code.outputs.missing) }}' } }
+    if: needs.code.outputs.there != 'true' && inputs.compile
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions: { contents: write } # to keep the shell as a release
     steps:
-      - *checkout
-      - *node
-      - *modules
-      - *install
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
       - uses: actions/cache@v6
         with:
           path: |
             ~/Library/Caches/ccache
             ~/Library/Caches/CocoaPods
-          key: native-${{ matrix.sdk }}-${{ needs.code.outputs.shell }}
+          key: native-${{ inputs.sdk }}-${{ needs.code.outputs.shell }}
           restore-keys: |
-            native-${{ matrix.sdk }}-
+            native-${{ inputs.sdk }}-
             native-
       - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install -q ccache
       - run: USE_CCACHE=1 npx expo prebuild -p ios
       - name: Compile
-        env: { SDK: '${{ matrix.sdk }}', NAME: '${{ needs.code.outputs.shell }}' }
+        env: { NAME: '${{ needs.code.outputs.shell }}' }
         run: |
           export DEVELOPER_DIR=/Applications/Xcode_$XCODE.app/Contents/Developer
           workspace=$(ls -d ios/*.xcworkspace)
           # The simulator refuses Keychain access to an app that is not signed at all.
-          [ "$SDK" = iphoneos ] && set -- -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO || set -- -destination 'generic/platform=iOS Simulator' ARCHS=arm64
+          if [ "$SDK" = iphoneos ]; then set -- -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+          else set -- -destination 'generic/platform=iOS Simulator' ARCHS=arm64; fi
           xcodebuild -quiet -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" -configuration Release -derivedDataPath build "$@" \
             SKIP_BUNDLING=1 COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO
           ccache -s
@@ -105,44 +92,30 @@ jobs:
           gh release create "$NAME" --target "$GITHUB_SHA" --prerelease --notes 'The compiled half of the app, without its code. Kept so that builds need no Mac.' || true # the other SDK may be first
           gh release upload "$NAME" "$SDK.zip" --clobber
 
-  ipa:
-    needs: [check, code, shell]
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.code.result == 'success' && (needs.shell.result == 'success' || needs.code.outputs.missing == '[]') }}
+  pack:
+    needs: [code, shell]
+    if: ${{ !cancelled() && needs.code.result == 'success' && (needs.shell.result == 'success' || needs.code.outputs.there == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - &js
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
         with: { name: js, path: js }
-      - run: |
-          gh release download "${{ needs.code.outputs.shell }}" -p iphoneos.zip
-          unzip -q iphoneos.zip
+      - name: Pack
+        env:
+          SHELL_NAME: ${{ needs.code.outputs.shell }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          gh release download "$SHELL_NAME" -p "$SDK.zip"
+          unzip -q "$SDK.zip"
           app=$(ls -d Payload/*.app)
           rm -rf "$app/assets" "$app/main.jsbundle"
           cp -R js/. "$app/"
-          zip -qry ExpenseTracker.ipa Payload
+          python3 .github/pack-ios.py "$app" "$ENVIRONMENT" "$VERSION" "$BUILD"
+          [ "$ENVIRONMENT" = production ] && suffix= || suffix=-$ENVIRONMENT
+          zip -qry "ExpenseTracker-$VERSION$suffix.ipa" Payload
       - uses: actions/upload-artifact@v7
-        with: { name: ipa, path: ExpenseTracker.ipa, retention-days: 3, if-no-files-found: error }
-
-  simulator:
-    needs: [code, shell]
-    if: ${{ !cancelled() && inputs.simulator && needs.code.result == 'success' && (needs.shell.result == 'success' || needs.code.outputs.missing == '[]') }}
-    runs-on: macos-26
-    timeout-minutes: 12
-    steps:
-      - *js
-      - run: |
-          gh release download "${{ needs.code.outputs.shell }}" -p iphonesimulator.zip
-          unzip -q iphonesimulator.zip
-          app=$(ls -d Payload/*.app)
-          cp -R js/. "$app/"
-          codesign -f -s - --preserve-metadata=entitlements,identifier "$app"
-          sim=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl bootstatus "$sim" -b > /dev/null
-          xcrun simctl install "$sim" "$app"
-          pid=$(xcrun simctl launch "$sim" "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" | awk '{print $NF}')
-          sleep 20
-          xcrun simctl io "$sim" screenshot launch.png
-          kill -0 "$pid" # fails if the app crashed
-      - uses: actions/upload-artifact@v7
-        with: { name: launch, path: launch.png, retention-days: 3 }
+        with: { name: "${{ inputs.sdk == 'iphoneos' && 'ipa' || 'simulator' }}", path: '*.ipa', retention-days: 7, if-no-files-found: error }

@@ -4,9 +4,9 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking } from 'react-native';
-import type { Snapshot } from '../contract.ts';
 import '../local.ts'; // localStorage, kept out of backups
 import { monthEnds, REMINDER_HOUR } from '../month-ends.ts';
+import { useData } from './data.tsx';
 import { confirm } from './lock.tsx';
 
 const KEY = 'reminder';
@@ -30,8 +30,6 @@ let covered = '';
 async function topUp() {
   const { granted, canAskAgain } = await Notifications.getPermissionsAsync();
   show({ on: wanted() && granted, denied: !granted && !canAskAgain });
-  // What is scheduled belongs to whoever asked for it: signing out forgets `reminder` (local.ts), and this does the rest.
-  if (!wanted()) await Notifications.cancelAllScheduledNotificationsAsync();
   if (!state.on) return;
   for (const date of monthEnds(new Date(), MONTHS)) {
     const identifier = `month-end-${date}`; // the same one replaces itself, so nothing comes twice
@@ -86,7 +84,8 @@ export async function setReminder(on: boolean) {
 export const useReminder = () => ({ ...useSyncExternalStore(watch, () => state), set: setReminder });
 
 /** Runs behind the lock: tops the reminders up, and follows a tapped one to the import screen. */
-export function useMonthEndReminder(signedIn: boolean | undefined, snapshot: Snapshot | null) {
+export function useMonthEndReminder() {
+  const { connection, snapshot } = useData();
   const through = snapshot?.imports.reduce((max, i) => (i.periodEnd > max ? i.periodEnd : max), '');
   const tapped = Notifications.useLastNotificationResponse(); // iOS keeps it until it is cleared, also while the app is locked
   const [active, setActive] = useState(false);
@@ -102,12 +101,12 @@ export function useMonthEndReminder(signedIn: boolean | undefined, snapshot: Sna
     if (!active) return;
     if (through !== undefined) covered = through;
     inTurn(topUp).catch(() => {}); // tried again next time
-  }, [active, through, signedIn]);
+  }, [active, through]);
 
   // Not before the app is active: coming back may lock it, and a screen opened just before that would be lost.
   useEffect(() => {
-    if (!tapped || !active || signedIn === undefined) return;
+    if (!tapped || !active || connection === undefined) return;
     Notifications.clearLastNotificationResponse();
-    if (signedIn) router.navigate('/import');
-  }, [tapped, active, signedIn]);
+    if (connection) router.navigate('/import');
+  }, [tapped, active, connection]);
 }

@@ -14,6 +14,8 @@ export const dayLong = (date: string) => `${Number(date.slice(8, 10))} ${monthSh
 export const day = (date: string) => `${Number(date.slice(8, 10))} ${monthShort(date)}`;
 /** 1 to 30 Nov, or 12 Oct to 11 Nov */
 export const range = (from: string, to: string) => `${from.slice(0, 7) === to.slice(0, 7) ? Number(from.slice(8)) : day(from)} to ${day(to)}`;
+/** name.workers.dev */
+export const host = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
 
 /** The phone's local date, or that of an ISO timestamp, as YYYY-MM-DD. */

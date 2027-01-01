@@ -1,0 +1,119 @@
+# Checks the code and builds both apps, only as far as something changed. Release runs this too, with everything in it.
+# A push to main builds the staging apps, to another branch the development apps. By hand: Actions > CI > Run workflow.
+# A push never starts a Mac (see ios.yml).
+name: CI
+on:
+  push: { branches: ['**'] }
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      environment: { type: choice, options: [development, staging, production], default: staging, description: 'Server the apps talk to' }
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true }
+      version: { type: string, required: true }
+    secrets:
+      ANDROID_KEYSTORE_BASE64: { required: true }
+      ANDROID_KEYSTORE_PASSWORD: { required: true }
+permissions: { contents: read }
+concurrency: { group: '${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}', cancel-in-progress: "${{ github.event_name != 'workflow_dispatch' }}" }
+defaults: { run: { shell: bash } }
+
+jobs:
+  plan:
+    # A pull request from this repository was already built by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
+      ios: ${{ steps.plan.outputs.ios }}
+      android: ${{ steps.plan.outputs.android }}
+      environment: ${{ steps.plan.outputs.environment }}
+      version: ${{ steps.plan.outputs.version }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: What changed, and what to call it
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.event.repository.default_branch }}
+          PULL: ${{ github.event.pull_request.number }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
+        run: bash .github/plan.sh | tee -a "$GITHUB_OUTPUT"
+
+  checks:
+    needs: plan
+    if: needs.plan.outputs.checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: { EXPO_NO_TELEMETRY: 1, WRANGLER_SEND_METRICS: false }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
+      - name: Types, lint, tests of the apps and the server
+        run: |
+          npm run typecheck & types=$!
+          npm run lint & lint=$!
+          npm test & tests=$!
+          python3 .github/pack-ios.py --test
+          wait $types; wait $lint; wait $tests
+
+  ios:
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
+    uses: ./.github/workflows/ios.yml
+    permissions: { contents: write } # only its Mac job uses it, to keep the compiled half
+    with:
+      environment: ${{ needs.plan.outputs.environment }}
+      version: ${{ needs.plan.outputs.version }}
+      build: ${{ needs.plan.outputs.build }}
+      compile: ${{ github.event_name == 'workflow_dispatch' }}
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    uses: ./.github/workflows/android.yml
+    with:
+      environment: ${{ needs.plan.outputs.environment }}
+      version: ${{ needs.plan.outputs.version }}
+      build: ${{ needs.plan.outputs.build }}
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  android-opens:
+    needs: [plan, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: apk, path: apk }
+      - uses: ./.github/actions/emulator
+      - name: Install, open, still running after 20 seconds
+        env: { ENVIRONMENT: '${{ needs.plan.outputs.environment }}' }
+        run: |
+          id=com.personal.expensetracker$(jq -r ".$ENVIRONMENT.suffix" environments.json)
+          adb install apk/*.apk
+          adb logcat -c
+          adb shell monkey -p "$id" -c android.intent.category.LAUNCHER 1 > /dev/null
+          sleep 5
+          before=$(adb shell pidof "$id" || true)
+          sleep 15
+          after=$(adb shell pidof "$id" || true)
+          adb exec-out screencap -p > launch.png
+          adb logcat -d > logcat.log
+          adb logcat -b crash -d | tee crash.log
+          if grep -qF "$id" crash.log; then echo '::error::The app crashed. The log above says where'; exit 1; fi
+          [ -n "$before" ] && [ "$before" = "$after" ] || { echo '::error::The app stopped or started again. See logcat.log in the artifact android-launch'; exit 1; }
+          adb shell dumpsys activity activities | grep -F topResumedActivity | grep -F "$id/"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: android-launch, path: "launch.png\nlogcat.log", retention-days: 7 }

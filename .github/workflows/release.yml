@@ -1,0 +1,75 @@
+# One release with both apps: Actions > Release > Run workflow. Runs every check, builds the .ipa and the .apk from one commit with one
+# version, opens the Android app in an emulator, and only if all of that worked publishes v1.2.0 (or v1.2.0-staging).
+# Safe to run again: nothing is public before the last step, and a version that exists is never touched.
+name: Release
+run-name: Release ${{ inputs.version }} ${{ inputs.environment }}
+on:
+  workflow_dispatch:
+    inputs:
+      version: { type: string, required: true, description: 'Version, for example 1.2.0' }
+      environment: { type: choice, options: [production, staging], default: production, description: 'staging makes a pre-release' }
+permissions: { contents: read }
+concurrency: { group: release, cancel-in-progress: false }
+defaults: { run: { shell: bash } }
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  VERSION: ${{ inputs.version }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  SUFFIX: ${{ inputs.environment != 'production' && format('-{0}', inputs.environment) || '' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - &version
+        name: Is this a version that can be released
+        env: { MAIN: 'refs/heads/${{ github.event.repository.default_branch }}' }
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ $VERSION =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$ ]] || fail 'Write the version as three numbers, for example 1.2.0'
+          [ "$ENVIRONMENT" != production ] || [ "$GITHUB_REF" = "$MAIN" ] || fail 'Production is released from the main branch only'
+          tags=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/v")')
+          earlier=$(grep -E "^[0-9]+\.[0-9]+\.[0-9]+$SUFFIX\$" <<< "$tags" | sed "s/$SUFFIX\$//" || true)
+          ! grep -qxF "$VERSION" <<< "$earlier" || fail "v$VERSION$SUFFIX exists already. Choose a higher version"
+          [ "$(printf '%s\n' "$earlier" "$VERSION" | sort -V | tail -1)" = "$VERSION" ] || fail "v$VERSION$SUFFIX is lower than a version that was released"
+
+  apps:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    permissions: { contents: write, actions: read, pull-requests: read }
+    with:
+      environment: ${{ inputs.environment }}
+      version: ${{ inputs.version }}
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  publish:
+    needs: apps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - *version # again: a failed job may be run again days later
+      - uses: actions/download-artifact@v8
+        with: { name: ipa }
+      - uses: actions/download-artifact@v8
+        with: { name: apk }
+      - name: Publish
+        run: |
+          name=ExpenseTracker-$VERSION$SUFFIX
+          sha256sum "$name.ipa" "$name.apk" | tee SHA256SUMS.txt
+          cat > notes.md <<END
+          **iPhone:** download \`$name.ipa\` on a PC and install it with [Sideloadly](https://sideloadly.io) and a free Apple ID. Repeat within 7 days
+          to keep it opening. Install over the old copy; deleting the app first deletes what is kept only on the phone.
+
+          **Android:** open this page on the phone, download \`$name.apk\` and open it. The first time, allow the browser to install apps.
+          Updates install over the old copy.
+
+          Server: $ENVIRONMENT. Checksums are in \`SHA256SUMS.txt\`.
+          END
+          [ "$ENVIRONMENT" = production ] && kind=--latest || kind=--prerelease
+          # Uploads to a draft and publishes that at the end, so there is never half a release.
+          gh release create "v$VERSION$SUFFIX" "$name.ipa" "$name.apk" SHA256SUMS.txt --target "$GITHUB_SHA" --title "$VERSION$SUFFIX" --notes-file notes.md "$kind"
