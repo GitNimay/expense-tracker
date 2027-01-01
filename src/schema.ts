@@ -30,3 +30,12 @@ export type Txn = z.infer<typeof Txn>;
 export type CategoryChange = z.infer<typeof CategoryChange>;
 export type Account = z.infer<typeof Account>;
 export type ImportRequest = z.infer<typeof ImportRequest>;
+
+// Accounts (docs/accounts.md). `key` is made from the password on the phone, which never sends the password itself.
+const email = z.email().max(254).regex(/^[\x21-\x7e]+$/).refine((e) => e === e.toLowerCase());
+const secret32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+/** POST /auth/signup and /auth/signin */
+export const Credentials = z.strictObject({ email, key: secret32 });
+export const Reset = z.strictObject({ email, key: secret32, recoveryCode: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{20}$/) });
+export const Claim = z.strictObject({ accessKey: secret32 });
+export const DeleteAccount = z.strictObject({ key: secret32 });

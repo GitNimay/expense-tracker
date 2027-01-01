@@ -1,5 +1,7 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
+  // Three environments, each with its own Worker, database and secrets. The top level is production: it kept its name and
+  // address when the others were added. `-e development` or `-e staging` picks another; `-e ""` says production out loud.
   "name": "expense-tracker",
   "main": "index.ts",
   "compatibility_date": "2026-12-15",
@@ -12,12 +14,24 @@
     "traces": { "enabled": false }
   },
   "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "expense-tracker",
-      "database_id": "170fb99a-8280-4d32-a5d2-415c95eb5b7f",
-      "migrations_dir": "migrations"
+    { "binding": "DB", "database_name": "expense-tracker", "database_id": "170fb99a-8280-4d32-a5d2-415c95eb5b7f", "migrations_dir": "migrations" }
+  ],
+  // Attempts to sign up, sign in or reset, per address and minute. Counted in memory by Cloudflare; the address is not stored.
+  "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4101", "simple": { "limit": 10, "period": 60 } }],
+  "env": {
+    "development": {
+      "d1_databases": [
+        { "binding": "DB", "database_name": "expense-tracker-development", "database_id": "7690e62a-82e1-453d-a52b-66590337cd8c", "migrations_dir": "migrations" }
+      ],
+      "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } }]
+    },
+    "staging": {
+      "d1_databases": [
+        { "binding": "DB", "database_name": "expense-tracker-staging", "database_id": "8d93e6ef-8950-46f2-aab7-7c76d2b8068b", "migrations_dir": "migrations" }
+      ],
+      "ratelimits": [{ "name": "AUTH_LIMIT", "namespace_id": "4103", "simple": { "limit": 10, "period": 60 } }]
     }
-  ]
-  // Secret TOKEN_HASH is set by `npm run pair`. DEV_ORIGIN belongs only in worker/.dev.vars.
+  }
+  // Secrets, set once per environment: PEPPER (scripts/secrets.ts). Production also has TOKEN_HASH, the key of the app from
+  // before accounts. DEV_ORIGIN belongs only in worker/.dev.vars.
 }

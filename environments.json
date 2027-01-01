@@ -1,0 +1,5 @@
+{
+  "development": { "url": "https://expense-tracker-development.nimesh-kulkarni2004.workers.dev", "name": "Expenses Dev", "suffix": ".dev" },
+  "staging": { "url": "https://expense-tracker-staging.nimesh-kulkarni2004.workers.dev", "name": "Expenses Staging", "suffix": ".staging" },
+  "production": { "url": "https://expense-tracker.nimesh-kulkarni2004.workers.dev", "name": "ExpenseTracking", "suffix": "" }
+}

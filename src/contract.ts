@@ -26,6 +26,8 @@ export type ImportRecord = {
   reconciled: boolean; importedAt: string; txnCount: number;
 };
 export type Snapshot = { accounts: Account[]; imports: ImportRecord[]; txns: StoredTxn[] };
+/** What signing in answers; `recoveryCode` comes with a new account and with a reset, once. */
+export type Session = { token: string; email: string; recoveryCode?: string };
 export type ImportResult = { importId: string; inserted: number; duplicates: number };
 
 /** Primary key in D1, and the key for merchant names kept on the phone. */
@@ -37,5 +39,6 @@ export const txnId = (accountId: string, t: Omit<Txn, 'category'>) =>
  *   POST   /imports        ImportRequest -> ImportResult
  *   DELETE /imports/:id    -> 204 (removes transactions no other import contains)
  *   PATCH  /transactions   CategoryPatch -> 204 (one: 404 if unknown; many: unknown ids are skipped)
- *   DELETE /data           -> 204 (erases everything)
+ *   DELETE /data           -> 204 (erases all history of this user)
+ *   /auth/*, DELETE /account: docs/accounts.md
  * Errors: { error: string } with 400/401/404/413/500. */
