@@ -5,6 +5,7 @@ name: Tour
 on:
   workflow_dispatch:
     inputs: { phones: { type: choice, options: [both, android, ios], default: both } }
+  push: { branches: [android-look] } # TEMPORARY
 permissions: { contents: read }
 concurrency: { group: 'tour-${{ github.ref }}', cancel-in-progress: true }
 defaults: { run: { shell: bash } }
@@ -82,7 +83,7 @@ jobs:
         with: { name: 'android-${{ matrix.mode }}', path: out, retention-days: 7 }
 
   ios-app:
-    if: inputs.phones != 'android'
+    if: inputs.phones != 'android' && github.event_name != 'push'
     uses: ./.github/workflows/ios.yml
     permissions: { contents: write }
     with: { environment: development, version: 0.0.1, build: '1', sdk: iphonesimulator, compile: true }
