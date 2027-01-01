@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { beforeEach, test } from 'node:test';
 import { ApiError, authProblem, cleanCode, cleanEmail, mayStay, passwordProblem, sameServer, showCode, stageOf, stretchInput } from '../src/account.ts';
 import { Credentials, Reset } from '../src/schema.ts';
+import { ask, OLD_KEY, send, statement, txn } from './server.ts';
 import { stretch } from '../modules/stretch-key/index.web.ts';
 
 const ACCOUNT = '11111111-1111-4111-8111-111111111111';
@@ -40,6 +41,8 @@ let asked: { url: string; method: string; body: string; auth?: string }[];
 /** 'before': no connection. 'after': the server did it, and its answer was lost. */
 let cut: 'before' | 'after' | null;
 let refuse: [number, string?] | null, n = 0;
+/** Ask the real server instead of the pretend one. */
+let real = false;
 
 function serve(method: string, path: string, token: string | undefined, body: Record<string, string>): [number, unknown?] {
   const email = sessions[token ?? ''];
@@ -74,6 +77,11 @@ globalThis.fetch = (async (url: string, { method, body, headers }: { method: str
   step();
   asked.push({ url, method, body: body ?? '', auth: headers.Authorization });
   if (cut === 'before') throw new TypeError('Network request failed');
+  if (real) {
+    const answer = await send(method, new URL(url).pathname, { token: headers.Authorization?.slice(7), ...(body && { body: JSON.parse(body) }) });
+    if (cut === 'after') throw new TypeError('Network request failed');
+    return answer;
+  }
   const [status, answer] = refuse ? [refuse[0], {}] : serve(method, new URL(url).pathname, headers.Authorization?.slice(7), body ? JSON.parse(body) : {});
   if (cut === 'after') throw new TypeError('Network request failed');
   step(); // closed before the answer arrived
@@ -330,4 +338,58 @@ test('a Keychain that cannot be read is not taken for being signed out', async (
   await assert.rejects(phone.authenticate('signup', A, PASSWORD));
   stepsLeft = Infinity;
   assert.deepEqual([asked.length, names()], [0, KEPT]);
+});
+
+test('the same against the real server: change-over with a lost answer, a second person, a reset, a lock, and the end', async () => {
+  const account = '22222222-2222-4222-8222-222222222222';
+  assert.equal((await ask('POST', '/imports', { token: OLD_KEY, body: statement(account, [txn(1), txn(2)]) }))[0], 200);
+  real = true;
+  try {
+    keychain.set('connection', JSON.stringify({ ...OLD, token: OLD_KEY }));
+    local.setName(account, 'Salary');
+
+    await phone.authenticate('signup', A, PASSWORD);
+    const code = (await phone.who()).session!.recoveryCode!;
+    assert.match(showCode(code), /^(\w{5}-){3}\w{5}$/);
+    await phone.codeSaved();
+    cut = 'after';
+    assert.equal(((await quietly(phone.moveHistory)) as ApiError).status, 0);
+    assert.equal(await stage(), 'move');
+    cut = null;
+    assert.equal(await phone.moveHistory(), 'moved');
+    assert.equal(await stage(), 'in');
+    assert.equal(local.names()[account], 'Salary');
+    assert.equal((await api.load()).txns.length, 2);
+    await phone.signOut();
+
+    keychain.set('connection', JSON.stringify({ ...OLD, token: OLD_KEY }));
+    await phone.authenticate('signup', B, PASSWORD);
+    await phone.codeSaved();
+    assert.equal(await phone.moveHistory(), 'taken');
+    await phone.leaveHistory();
+    assert.equal((await api.load()).txns.length, 0);
+    assert.equal(await phone.claim({ ...OLD, token: 'x'.repeat(43) }), 'wrong'); // and still signed in:
+    assert.equal(await stage(), 'in');
+    await phone.signOut();
+
+    const sloppy = ` ${showCode(code).toLowerCase().replaceAll('0', 'o').replaceAll('1', 'l')} `;
+    await phone.authenticate('reset', A, 'a different password', cleanCode(sloppy)!);
+    assert.notEqual((await phone.who()).session!.recoveryCode, code);
+    await phone.codeSaved();
+    assert.equal(((await quietly(() => phone.authenticate('reset', A, PASSWORD, code))) as ApiError).status, 401);
+
+    for (let i = 0; i < 9; i++) assert.equal(await phone.deleteAccount('wrong password'), false);
+    const locked = await quietly(() => phone.deleteAccount('a different password'));
+    assert.equal(authProblem('signin', locked), 'Too many attempts. Try again in 15 minutes.');
+    assert.equal(await stage(), 'in');
+    assert.equal((await api.load()).txns.length, 2);
+    await phone.signOut();
+
+    await phone.authenticate('signin', B, PASSWORD);
+    assert.equal(await phone.deleteAccount(PASSWORD), true);
+    assert.equal(await stage(), 'out');
+    assert.equal(((await quietly(() => phone.authenticate('signin', B, PASSWORD))) as ApiError).status, 401);
+  } finally {
+    real = false;
+  }
 });
