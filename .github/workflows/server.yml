@@ -1,0 +1,61 @@
+# Publishes the server: Actions > Server > Run workflow. First the database changes, then the Worker. Never runs by itself.
+# Needs CLOUDFLARE_API_TOKEN (README.md). Production also needs the word typed in, and an approval (Settings > Environments).
+name: Server
+run-name: Server ${{ inputs.environment }}
+on:
+  push: { branches: [ci-release] } # TEMPORARY
+  workflow_dispatch:
+    inputs:
+      environment: { type: choice, options: [development, staging, production], default: development }
+      confirm: { type: string, description: 'For production only: type the word production' }
+permissions: { contents: read }
+concurrency: { group: 'server-${{ inputs.environment }}', cancel-in-progress: false }
+defaults: { run: { shell: bash } }
+
+jobs:
+  confirm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - if: inputs.environment == 'production'
+        env: { CONFIRM: '${{ inputs.confirm }}', MAIN: 'refs/heads/${{ github.event.repository.default_branch }}' }
+        run: |
+          [ "$CONFIRM" = production ] || { echo '::error::To change the production server, type production in the second field'; exit 1; }
+          [ "$GITHUB_REF" = "$MAIN" ] || { echo '::error::Production is deployed from the main branch only'; exit 1; }
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
+      - run: npm run typecheck && npm test
+
+  deploy:
+    needs: confirm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      WRANGLER_SEND_METRICS: false
+    steps:
+      - name: Is there a token
+        env: { THERE: "${{ secrets.CLOUDFLARE_API_TOKEN != '' }}" }
+        run: |
+          [ "$THERE" = true ] || { echo '::error::The secret CLOUDFLARE_API_TOKEN does not exist yet. README.md, "Server", says how to make it. Nothing was changed.'; exit 1; }
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
+      - name: Database, then Worker
+        env: { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}' }
+        run: |
+          [ "$ENVIRONMENT" = production ] && env= || env=$ENVIRONMENT # production is the top level of wrangler.jsonc
+          npx wrangler d1 migrations apply DB --remote -c worker/wrangler.jsonc -e "$env"
+          npx wrangler deploy -c worker/wrangler.jsonc -e "$env"
+      - name: Does it answer
+        run: |
+          url=$(jq -er ".$ENVIRONMENT.url" environments.json)
+          # Without signing in, the right answer is 401.
+          for _ in 1 2 3 4 5 6; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' "$url/data" || true)
+            [ "$status" != 401 ] || { echo "$url answers"; exit 0; }
+            sleep 5
+          done
+          echo "::error::$url answered $status instead of 401"; exit 1

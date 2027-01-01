@@ -1,6 +1,8 @@
-# Every screen, once. Run by .github/workflows/tour.yml with MODE=light and MODE=dark, on both phones.
-appId: com.personal.expensetracker
+# Every screen, once, the same on both phones. Run by android.sh and ios.sh with MODE=light or dark, the app's id in APP, and two
+# throwaway accounts of scripts/demo.ts: EMAIL and PASSWORD (full of history), NEW_EMAIL (made here).
+appId: ${APP}
 ---
+- runFlow: door.yaml
 - extendedWaitUntil: { visible: 'Rent, .*', timeout: 60000 }
 - waitForAnimationToEnd: { timeout: 9000 }
 - takeScreenshot: '${MODE}-01-home'
@@ -55,7 +57,7 @@ appId: com.personal.expensetracker
 - takeScreenshot: '${MODE}-12-activity'
 - tapOn: 'Search'
 - waitForAnimationToEnd: { timeout: 2000 }
-- inputText: 'swiggy'
+- inputText: 'rent'
 - waitForAnimationToEnd: { timeout: 2000 }
 - takeScreenshot: '${MODE}-13-search'
 - tapOn: 'Close search'
@@ -70,7 +72,7 @@ appId: com.personal.expensetracker
 - waitForAnimationToEnd: { timeout: 2000 }
 - tapOn: 'Done'
 - waitForAnimationToEnd: { timeout: 2000 }
-- tapOn: { text: 'Swiggy, .*', index: 0 }
+- tapOn: { text: 'Food, .*', index: 0 }
 - waitForAnimationToEnd: { timeout: 2000 }
 - takeScreenshot: '${MODE}-16-recategorise-sheet'
 - tapOn: 'Gifts'
@@ -84,7 +86,7 @@ appId: com.personal.expensetracker
 - tapOn: 'Settings'
 - waitForAnimationToEnd: { timeout: 2000 }
 - takeScreenshot: '${MODE}-18-settings'
-- tapOn: 'HDFC Savings.*'
+- tapOn: { text: 'HDFC.*', index: 0 }
 - waitForAnimationToEnd: { timeout: 2000 }
 - takeScreenshot: '${MODE}-19-rename'
 - tapOn: 'Cancel'
@@ -108,7 +110,12 @@ appId: com.personal.expensetracker
 - takeScreenshot: '${MODE}-24-erase'
 - tapOn: 'Cancel'
 - waitForAnimationToEnd: { timeout: 2000 }
-- tapOn: 'Imports'
+- tapOn: 'Delete account'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-27-delete-account'
+- tapOn: 'Cancel'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Imports.*'
 - waitForAnimationToEnd: { timeout: 2000 }
 - takeScreenshot: '${MODE}-25-imports'
 - tapOn: { text: 'Undo import.*', index: 0 }
@@ -117,14 +124,9 @@ appId: com.personal.expensetracker
 - tapOn: 'Cancel'
 - waitForAnimationToEnd: { timeout: 2000 }
 - runFlow: back.yaml
-- tapOn: 'Server.*'
-- waitForAnimationToEnd: { timeout: 2000 }
-- takeScreenshot: '${MODE}-27-connect'
-- tapOn: 'Cancel'
-- waitForAnimationToEnd: { timeout: 2000 }
 - runFlow: back.yaml
 # Import
 - tapOn: 'Import a statement'
 - waitForAnimationToEnd: { timeout: 2000 }
 - takeScreenshot: '${MODE}-28-import'
-- tapOn: 'Cancel'
+- runFlow: import.yaml

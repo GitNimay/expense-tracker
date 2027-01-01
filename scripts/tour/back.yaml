@@ -1,4 +1,4 @@
-appId: com.personal.expensetracker
+appId: ${APP}
 ---
 - runFlow: { when: { platform: iOS }, commands: [{ tapOn: { point: '9%,10%' } }] }
 - runFlow: { when: { platform: Android }, commands: [{ tapOn: 'Back' }] }

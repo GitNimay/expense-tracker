@@ -1,0 +1,43 @@
+# Pictures of the iPhone app in a simulator, light and dark: Actions > iOS tour > Run workflow. Talks to the development server.
+# Uses a Mac (and a second one, once, after a native part changed).
+# So far only the first screen. For the others, sign in with `node scripts/demo.ts development --json` and open each.
+name: iOS tour
+on:
+  workflow_dispatch:
+  push: { branches: [ci-release] } # TEMPORARY
+permissions: { contents: read }
+concurrency: { group: 'ios-tour-${{ github.ref }}', cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+
+jobs:
+  app:
+    uses: ./.github/workflows/ios.yml
+    permissions: { contents: write }
+    with: { environment: development, version: 0.0.1, build: '1', sdk: iphonesimulator, compile: true }
+
+  pictures:
+    needs: app
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: simulator }
+      - run: |
+          unzip -q ./*.ipa
+          app=$(ls -d Payload/*.app)
+          id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          codesign -f -s - --preserve-metadata=entitlements "$app"
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$sim" -b > /dev/null
+          xcrun simctl install "$sim" "$app"
+          mkdir pictures
+          for look in light dark; do
+            xcrun simctl ui "$sim" appearance $look
+            pid=$(xcrun simctl launch --terminate-running-process "$sim" "$id" | awk '{print $NF}')
+            sleep 20
+            xcrun simctl io "$sim" screenshot "pictures/$look-1-first.png"
+            kill -0 "$pid" # fails if the app crashed
+          done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: ios-pictures, path: pictures, retention-days: 7 }

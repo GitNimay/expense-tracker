@@ -1,0 +1,18 @@
+# A statement from tests/fixtures, which the script has put into the phone's own files.
+appId: ${APP}
+---
+- tapOn: 'Choose file'
+- waitForAnimationToEnd: { timeout: 4000 }
+- runFlow: { when: { notVisible: 'hdfc.*', platform: iOS }, commands: [{ tapOn: 'Browse' }, { tapOn: { text: 'On My iPhone', optional: true } }] }
+- runFlow: { when: { notVisible: 'hdfc.*', platform: Android }, commands: [{ tapOn: 'Show roots' }, { tapOn: 'Downloads' }] }
+- tapOn: { text: 'hdfc.*', index: 0 }
+- extendedWaitUntil: { visible: 'Continue', timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: '${MODE}-29-review'
+- tapOn: 'Continue'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-30-account'
+- tapOn: 'Save.*'
+- extendedWaitUntil: { visible: 'Undo this import', timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 4000 }
+- takeScreenshot: '${MODE}-31-done'

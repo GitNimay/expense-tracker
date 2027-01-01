@@ -1,14 +1,13 @@
 // What the compiled half of the app is named after (.github/workflows). Scripts and ignored files do not go into it,
-// nor do `experiments` in app.json: those change only how the code is bundled.
+// nor do the version (written in while packing) and `experiments` in app.json: those change only how the code is bundled.
 // Neither does what only the other platform is made from, so that a change for Android never asks for a Mac.
 const ios = process.argv.includes('ios');
 const ANDROID_PLUGIN = './plugins/android.cjs';
 /** Options of plugins that only Android reads. */
 const ANDROID_OPTIONS = ['android', 'configureAndroidBackup', 'icon', 'color'];
 
-const forIos = ({ android, ...config }) => ({
+const forIos = ({ android, web, platforms, ...config }) => ({
   ...config,
-  platforms: config.platforms.filter((p) => p !== 'android'),
   plugins: config.plugins.filter((p) => p !== ANDROID_PLUGIN).map((p) => {
     if (!Array.isArray(p)) return p;
     const options = Object.entries(p[1]).filter(([name]) => !ANDROID_OPTIONS.includes(name));
@@ -18,7 +17,7 @@ const forIos = ({ android, ...config }) => ({
 
 /** @type {import('@expo/fingerprint').Config} */
 const config = {
-  sourceSkips: ['PackageJsonScriptsAll', 'GitIgnore'],
+  sourceSkips: ['PackageJsonScriptsAll', 'GitIgnore', 'ExpoConfigVersions'],
   ignorePaths: ios ? [ANDROID_PLUGIN.slice(2)] : [],
   fileHookTransform: (source, chunk) => {
     if (source.type !== 'contents' || source.id !== 'expoConfig' || !chunk) return chunk;
