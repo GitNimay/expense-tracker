@@ -10,12 +10,12 @@ import { FONT, ICONS, useColors, useDark, type IconName } from '../theme.ts';
 import { tuck, tucked } from './scroll.tsx';
 import { Symbol } from './symbol.tsx';
 
-/** `least`: how narrow its pill may get, which is its name and 16 at either side. */
-const TABS: Record<string, { label: string; icon: IconName; least: number }> = {
-  '(summary)': { label: 'Home', icon: ICONS.home, least: 60 }, dashboard: { label: 'Dashboard', icon: ICONS.dashboard, least: 84 }, spending: { label: 'Spending', icon: ICONS.spending, least: 77 },
-  invest: { label: 'Invest', icon: ICONS.invest, least: 61 }, history: { label: 'Activity', icon: ICONS.activity, least: 68 },
+/** `size`: of the symbol, as iOS has it. `least`: how narrow its pill may get, which is its name and 16 at either side. */
+const TABS: Record<string, { label: string; icon: IconName; size: number; least: number }> = {
+  '(summary)': { label: 'Home', icon: ICONS.home, size: 30, least: 60 }, dashboard: { label: 'Dashboard', icon: ICONS.dashboard, size: 26, least: 84 }, spending: { label: 'Spending', icon: ICONS.spending, size: 35, least: 77 },
+  invest: { label: 'Invest', icon: ICONS.invest, size: 30, least: 61 }, history: { label: 'Activity', icon: ICONS.activity, size: 30, least: 68 },
 };
-const HIGH = 62, SIDE = 21, INSET = 4, LAP = 8, SMALL = 62, TAB_ICON = 30;
+const HIGH = 62, SIDE = 21, INSET = 4, LAP = 8, SMALL = 62;
 const MOVE = { duration: 420, dampingRatio: 0.85 };
 
 /** What the glass shows a blurred picture of: the section in view. */
@@ -66,13 +66,13 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
         <Animated.View accessibilityRole="tablist" style={[{ position: 'absolute', left: INSET, top: INSET, bottom: INSET, width: full - 2 * INSET }, all]}>
           <Animated.View style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, borderRadius: HIGH / 2, backgroundColor: dark ? 'rgba(255, 255, 255, 0.145)' : 'rgba(0, 0, 0, 0.075)' }, pill]} />
           {state.routes.map((route, i) => {
-            const { label, icon } = TABS[route.name];
+            const { label, icon, size } = TABS[route.name];
             const on = i === state.index;
             return (
               <Pressable
                 key={route.key} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={() => press(route.key, on)}
                 style={{ position: 'absolute', left: at[i].x, width: at[i].wide, top: 0, bottom: 0, alignItems: 'center' }}>
-                <View style={{ height: 40, justifyContent: 'center' }}><Symbol name={icon} size={TAB_ICON} color={c.ink} /></View>
+                <View style={{ height: 40, justifyContent: 'center' }}><Symbol name={icon} size={size} color={c.ink} /></View>
                 <Text allowFontScaling={false} style={{ marginTop: -5, fontFamily: FONT.medium, fontSize: 10, lineHeight: 12, includeFontPadding: false, color: c.ink }}>{label}</Text>
               </Pressable>
             );
@@ -80,7 +80,7 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
         </Animated.View>
         <Animated.View style={[{ position: 'absolute', left: 0, top: 0, width: SMALL, height: HIGH }, one]}>
           <Pressable accessibilityRole="button" accessibilityLabel={`${TABS[names[state.index]].label}. Shows all sections`} onPress={() => tuck(0)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <Symbol name={TABS[names[state.index]].icon} size={TAB_ICON} color={c.ink} />
+            <Symbol name={TABS[names[state.index]].icon} size={TABS[names[state.index]].size} color={c.ink} />
           </Pressable>
         </Animated.View>
       </Animated.View>

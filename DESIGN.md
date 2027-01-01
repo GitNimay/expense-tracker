@@ -25,6 +25,7 @@ Nothing is heavier than medium. Large type is tracked tighter. Never set `fontWe
 - One large amount per screen, then the evidence for it, then the list.
 - One line of words where one will do. No helper text that repeats the heading.
 - Grey fills only for what can be pressed. Floating controls are Liquid Glass where the iPhone has it.
+- Android shows the same app. What iOS brings along (glass, symbols, sheets, switch, questions, tab bar, the give of a list) is drawn in `src/ui/android`; `src/ui/system.tsx` and `system.android.tsx` export the same names, so screens exist once. A new symbol also needs a drawing in `src/ui/android/icons.ts`, which a test checks. SF Symbols are licensed for Apple's systems only: the drawings are Phosphor Icons (MIT) and a few of our own.
 
 ## Motion
 
