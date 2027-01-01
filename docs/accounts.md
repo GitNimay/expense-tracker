@@ -1,6 +1,6 @@
 # Accounts and environments
 
-Binding for the server and both apps. Change it here first, then in the code.
+Binding for the server and the app, which is one React Native app for iPhone and Android. Change it here first, then in the code.
 
 ## Environments
 
@@ -10,7 +10,7 @@ Binding for the server and both apps. Change it here first, then in the code.
 | staging | `expense-tracker-staging` | the release candidate, tried before production |
 | production | `expense-tracker` | real history. Migrated and deployed only when the owner says so |
 
-`environments.json` lists the address, app name and id suffix of each, and is the only list: Gradle flavours, the iOS bundle
+`environments.json` lists the address, app name and id suffix of each, and is the only list: the app's code
 (`EXPO_PUBLIC_ENVIRONMENT`, default `production`) and CI read it. The address is built in. Nobody types a server address any more.
 Apps of different environments install side by side (`com.personal.expensetracker`, `.staging`, `.dev`).
 
@@ -27,7 +27,7 @@ the password itself never leaves it:
 no padding, 43 characters. The server keeps `HMAC-SHA256(PEPPER, salt + "|key|" + key)` with a random salt per user, and compares in
 constant time. The phone checks the length (10 to 128 characters) because the server cannot.
 
-Both apps and the tests check these:
+The tests check these, and so does each phone's native code:
 
     test.user@example.com | correct horse battery | 9jMHiACHwBBZ3ji0H9BYoeiNDs36IKC8q-Lvt-GcyNA
     a@b.co                | pässwörd ₹ 1234       | Ci2pDvchPXUc5X6ce8R35KrdatYKzmVsibBf13jC2eI
