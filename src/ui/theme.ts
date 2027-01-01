@@ -8,12 +8,12 @@ import type { Category } from '../contract.ts';
 const light = {
   canvas: '#ffffff', paper: '#f2f2f5', ink: '#0c0c0e', onInk: '#ffffff', text2: '#46464d', text3: '#66666e', sign: '#9a9aa3',
   cell: 'rgba(12, 12, 14, 0.06)', rule: 'rgba(12, 12, 14, 0.07)', pressed: 'rgba(12, 12, 14, 0.05)', selected: 'rgba(12, 12, 14, 0.07)', edge: 'rgba(12, 12, 14, 0.14)',
-  in: '#08794a', invested: '#4a3de0', warn: '#8a5200', fail: '#c02a2b',
+  in: '#08794a', invested: '#4a3de0', warn: '#8a5200', high: '#f2a600', low: '#0ba360', fail: '#c02a2b',
 };
 const dark: typeof light = {
   canvas: '#000000', paper: '#1a1a1d', ink: '#f6f6f7', onInk: '#0c0c0e', text2: '#c3c3c9', text3: '#96969e', sign: '#6d6d75',
   cell: 'rgba(246, 246, 247, 0.09)', rule: 'rgba(246, 246, 247, 0.08)', pressed: 'rgba(246, 246, 247, 0.06)', selected: 'rgba(246, 246, 247, 0.1)', edge: 'rgba(246, 246, 247, 0.18)',
-  in: '#35d98a', invested: '#a198ff', warn: '#ffbd59', fail: '#ff7b77',
+  in: '#35d98a', invested: '#a198ff', warn: '#ffbd59', high: '#ffbd59', low: '#35d98a', fail: '#ff7b77',
 };
 /** Inter, by weight. Light for large amounts, regular for reading, medium for names of things; nothing heavier. */
 export const FONT = { light: 'Inter-Light', regular: 'Inter-Regular', medium: 'Inter-Medium' } as const;
@@ -37,6 +37,7 @@ export const ICONS = {
   menu: icon('chevron.down', 'keyboard_arrow_down'), check: icon('checkmark', 'check'), search: icon('magnifyingglass', 'search'), settings: icon('gearshape.fill', 'settings'),
   warn: icon('exclamationmark.triangle.fill', 'warning'), offline: icon('wifi.slash', 'wifi_off'), lock: icon('lock.fill', 'lock'), file: icon('doc.text.fill', 'description'),
   home: icon('circle.hexagongrid.fill', 'home'), spending: icon('chart.bar.fill', 'bar_chart'), invest: icon('chart.line.uptrend.xyaxis', 'trending_up'), activity: icon('list.bullet', 'list'),
+  up: icon('arrow.up', 'arrow_upward'), down: icon('arrow.down', 'arrow_downward'), apart: icon('arrow.up.arrow.down', 'swap_vert'),
   in: icon('arrow.down.left', 'south_west'), out: icon('arrow.up.right', 'north_east'), moved: icon('arrow.left.arrow.right', 'swap_horiz'), repeat: icon('repeat', 'repeat'), more: icon('ellipsis', 'more_horiz'),
   bank: icon('building.columns.fill', 'account_balance'), phone: icon('iphone', 'smartphone'), cloud: icon('cloud.fill', 'cloud'), link: icon('link', 'link'), export: icon('square.and.arrow.up', 'ios_share'), trash: icon('trash.fill', 'delete'),
 } satisfies Record<string, IconName>;

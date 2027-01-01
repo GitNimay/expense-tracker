@@ -23,7 +23,7 @@ const PARTS = 28, BARS = 7;
 
 const effect = Skia.RuntimeEffect.Make(`
 uniform float2 center; uniform float radius; uniform float pitch; uniform float aa; uniform float dark;
-uniform float t; uniform float born; uniform float turn; uniform float fall; uniform float drag;
+uniform float t; uniform float born; uniform float turn; uniform float rise; uniform float drag;
 uniform float sel; uniform float selT; uniform float3 finger; uniform float3 tap;
 uniform float cutA[${PARTS}]; uniform float3 colA[${PARTS}]; uniform float cutB[${PARTS}]; uniform float3 colB[${PARTS}];
 uniform float4 area; uniform float3 bars[${BARS}];
@@ -41,11 +41,10 @@ float square(float2 f, float h) { float2 d = abs(f) - h; return clamp(0.5 - max(
 half4 main(float2 p) {
   float2 q = p - center;
   q.x -= drag;
-  if (q.y < radius * 4.2 && abs(q.x) < radius * 1.1) {
-    // Scrolling lets every column of pixels fall at its own pace.
-    float pace = 0.55 + 0.9 * hash(float2(floor(q.x / pitch), 3.0));
-    float drop = fall * fall * pace;
-    q.y -= drop * radius * 2.6;
+  // Nothing of the bloom is ever below it, so the words and bars there are left alone.
+  if (q.y < radius * 1.15 && abs(q.x) < radius * 1.1) {
+    // Scrolling lifts it out through the top in one piece, a little ahead of the page, while its pixels go out one by one.
+    q.y += rise * rise * radius * 0.9;
     float2 id = floor(q / pitch);
     float2 at = (id + 0.5) * pitch;
     float h1 = hash(id), h2 = hash(id + 91.7);
@@ -74,10 +73,11 @@ half4 main(float2 p) {
       size *= 1.0 + 0.22 * ring;
       // Born from the heart outwards, each a moment before or after its neighbours.
       size *= smoothstep(0.0, 0.22, born * 1.5 - away - h1 * 0.28);
+      size *= 1.0 - smoothstep(h1 * 0.6, h1 * 0.6 + 0.4, rise);
       float3 shine = dark > 0.5 ? float3(1.0) : float3(1.0, 0.98, 0.95);
       col *= dark > 0.5 ? 0.80 + 0.28 * light : 1.04 - 0.16 * light;
       col = mix(col, shine, (dark > 0.5 ? 0.42 : 0.26) * light * light * light + 0.5 * ring);
-      float a = square(q - at, min(size, 0.47) * pitch) * (1.0 - smoothstep(0.35, 0.95, drop)) * (1.0 - smoothstep(0.98, 1.16, (p.y - center.y) / radius) * smoothstep(0.0, 0.03, fall)) * mix(1.0, chosen ? 1.0 : 0.55, selT);
+      float a = square(q - at, min(size, 0.47) * pitch) * mix(1.0, chosen ? 1.0 : 0.55, selT);
       return half4(half3(clamp(col, 0.0, 1.0) * a), a);
     }
   }
@@ -176,7 +176,7 @@ export function Bloom({ parts, bars, barX, barWidth, width, height, cx, cy, radi
   }, [cx, cy, radius, dark, barX, barWidth, widest, bars]);
   const uniforms = useDerivedValue(() => ({
     ...fixed, t: clock.value, born: born.value, turn: turn.value, drag: pull.value * 0.5,
-    fall: still ? 0 : Math.max(0, Math.min(1.4, (scroll.value - 4) / (radius * 1.5))),
+    rise: still ? 0 : Math.max(0, Math.min(1, (scroll.value - 4) / (radius * 1.1))),
     sel: choice.value, selT: chosen.value,
     finger: [last.value.x - cx, last.value.y - cy, press.value], tap: [tapped.value.x - cx, tapped.value.y - cy, ring.value],
     cutA: look.value.a.cut, colA: look.value.a.col, cutB: look.value.b.cut, colB: look.value.b.col,

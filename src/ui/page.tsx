@@ -87,6 +87,6 @@ export function MonthSwitcher({ under }: { under: string }) {
 /** Opens matching transactions inside the section the user is already in. */
 export function useOpenTransactions() {
   const path = usePathname();
-  const base = path.startsWith('/spending') ? '/spending/transactions' : path.startsWith('/invest') ? '/invest/transactions' : '/transactions';
-  return (params: { month?: string; category?: string; merchant?: string; flow?: Flow }) => router.push({ pathname: base, params });
+  const base = path.startsWith('/spending') ? '/spending/transactions' : path.startsWith('/invest') ? '/invest/transactions' : path.startsWith('/dashboard') ? '/dashboard/transactions' : '/transactions';
+  return (params: { month?: string; category?: string; merchant?: string; flow?: Flow; from?: string; to?: string; account?: string }) => router.push({ pathname: base, params });
 }

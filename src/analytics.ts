@@ -48,6 +48,13 @@ export type Plan = {
   merchant: string; cadence: Cadence; amountPaise: number; count: number; lastDate: string; nextDate: string;
   /** What it comes to in an average month. */ perMonthPaise: number;
 };
+/** A month or a statement, set beside the others. */
+export type Period = {
+  key: string; from: string; to: string; /** Only a statement has one. */ accountId?: string; spent: number;
+  /** Statements cover only part of this month, so it cannot be the lowest. */ partial: boolean; /** Unknown, not nothing spent. */ noData: boolean;
+  /** What `change` is measured against: the same days of the month before, or that account's last statement. */
+  before: { from: string; to: string; accountId?: string; spent: number } | null;
+};
 export type Increase = { category: Category; spent: number; /** prior 3 months */ average: number };
 
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
@@ -182,6 +189,62 @@ export function monthlyTrend(txns: Txns, endMonth: string, count: number, asOf: 
     const { received, invested } = otherFlows(flowsByMonth.get(month) ?? []);
     return { month, spent: spentIn(ts), received, invested, inProgress: coverage(month, asOf).inProgress, noData };
   });
+}
+
+/** The days from `from` to `to`, of one account or of all. */
+export const between = (txns: Txns, { from, to, accountId }: { from: string; to: string; accountId?: string }) =>
+  txns.filter((t) => t.date >= from && t.date <= to && (!accountId || t.accountId === accountId));
+
+/** The last `most` months up to the newest with transactions, oldest first. Those between statements are there, without data. */
+export function monthPeriods(txns: Txns, asOf: string, imports: Imports, most = 12): Period[] {
+  const present = monthsPresent(txns);
+  const months: string[] = [];
+  for (let m = present[0]; m && m >= present.at(-1)! && months.length < most; m = addMonths(m, -1)) months.unshift(m);
+  return months.map((month) => {
+    const { spent, inProgress, throughDay, previous } = monthSummary(txns, month, asOf, imports);
+    const whole = covered(imports, month, daysInMonth(month));
+    return {
+      key: month, from: `${month}-01`, to: `${month}-${daysInMonth(month)}`, spent, partial: inProgress || !whole, noData: !whole && !inMonth(txns, month).length,
+      before: previous && { from: `${previous.month}-01`, to: `${previous.month}-${inProgress ? String(throughDay).padStart(2, '0') : daysInMonth(previous.month)}`, spent: previous.spent },
+    };
+  });
+}
+
+/** The last `most` statements, oldest first. Only one about as long as the last of its account is measured against it.
+ *  ponytail: a statement is its account and its days, so two that share days both count those. */
+export function statementPeriods(txns: Txns, imports: Imports, most = 12): Period[] {
+  const length = (i: Imports[number]) => dayNumber(i.periodEnd) - dayNumber(i.periodStart);
+  const sorted = [...imports].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd) || a.periodStart.localeCompare(b.periodStart));
+  return sorted.map((i, at): Period => {
+    const range = { from: i.periodStart, to: i.periodEnd, accountId: i.accountId };
+    const last = sorted.slice(0, at).findLast((x) => x.accountId === i.accountId && x.periodEnd < i.periodStart);
+    const old = last && Math.abs(length(last) - length(i)) <= 5 ? { from: last.periodStart, to: last.periodEnd, accountId: i.accountId } : null;
+    return {
+      key: i.id, ...range, spent: spentIn(between(txns, range)), partial: false, noData: false,
+      before: old && { ...old, spent: spentIn(between(txns, old)) },
+    };
+  }).slice(-most);
+}
+
+/** The most and the least spent, and the average. Partial months are neither lowest nor averaged, unless there is nothing else. */
+export function extremes(periods: Period[]) {
+  const known = periods.filter((p) => !p.noData);
+  const whole = known.filter((p) => !p.partial);
+  const averaged = whole.length ? whole : known;
+  const highest = known.length > 1 ? known.reduce((a, b) => (b.spent > a.spent ? b : a)) : null;
+  const rest = whole.filter((p) => p !== highest);
+  const lowest = highest && rest.length ? rest.reduce((a, b) => (b.spent < a.spent ? b : a)) : null;
+  return { highest, lowest, average: averaged.length ? Math.round(sum(averaged.map((p) => p.spent)) / averaged.length) : 0, averaged: averaged.length, known: known.length };
+}
+
+/** What each category did from `was` to `now`, the largest difference first. */
+export function categoryChanges(now: Txns, was: Txns): { category: Category; spent: number; was: number; change: number }[] {
+  const [a, b] = [now, was].map((ts) => new Map(categoryTotals(ts).map((c) => [c.category, c.spent])));
+  return [...new Set([...a.keys(), ...b.keys()])]
+    .map((category) => ({ category, spent: a.get(category) ?? 0, was: b.get(category) ?? 0 }))
+    .map((c) => ({ ...c, change: c.spent - c.was }))
+    .filter((c) => c.change)
+    .sort((x, y) => Math.abs(y.change) - Math.abs(x.change));
 }
 
 /** One entry per calendar day. A day with more refunds than spending shows 0. */

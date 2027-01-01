@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addMonths, biggestExpenses, cumulative, dailySpending, dataThrough, daysInMonth, flowOf, formatINR, investmentPlans,
-  investmentsByMerchant, monthlyTrend, monthsPresent, monthSummary, recurringPayments, topMerchants, totals, unusualIncreases,
+  addMonths, biggestExpenses, categoryChanges, cumulative, dailySpending, dataThrough, daysInMonth, flowOf, formatINR, investmentPlans,
+  extremes, investmentsByMerchant, monthlyTrend, monthPeriods, monthsPresent, statementPeriods, monthSummary, recurringPayments, topMerchants, totals, unusualIncreases,
 } from '../src/analytics.ts';
 import type { Category, ImportRecord, StoredTxn } from '../src/contract.ts';
 
@@ -238,5 +238,37 @@ test('weekly expenses are recurring, a missed month does not hide one, and a fav
   const merchants = { ...named('Cleaning', maid), ...named('NoBroker', rent), ...named('Cafe', cafe) };
   assert.deepEqual(recurringPayments([...maid, ...rent, ...cafe], merchants).map((r) => [r.merchant, r.cadence, r.count, r.nextDate]), [
     ['NoBroker', 'monthly', 4, '2026-06-03'], ['Cleaning', 'weekly', 4, '2026-01-29'],
+  ]);
+});
+
+test('months side by side: highest, lowest and average leave partial and missing months alone', () => {
+  const txns = [
+    debit('2026-01-05', 900), debit('2026-02-05', 300), debit('2026-02-06', 7000, 'Investments'), debit('2026-04-05', 600),
+    debit('2026-05-03', 50), debit('2026-05-20', 400), debit('2026-06-03', 100),
+  ];
+  const imports = [span('2026-01-01', '2026-02-28'), span('2026-04-01', '2026-06-10')];
+  const periods = monthPeriods(txns, '2026-06-10', imports);
+  assert.deepEqual(periods.map((p) => [p.key, p.spent, p.partial, p.noData, p.before?.spent]), [
+    ['2026-01', 90_000, false, false, undefined], ['2026-02', 30_000, false, false, 90_000], ['2026-03', 0, true, true, 30_000],
+    ['2026-04', 60_000, false, false, undefined], ['2026-05', 45_000, false, false, 60_000], ['2026-06', 10_000, true, false, 5000],
+  ]);
+  assert.deepEqual(periods[5].before, { from: '2026-05-01', to: '2026-05-10', spent: 5000 });
+  const { highest, lowest, average, averaged } = extremes(periods);
+  assert.deepEqual([highest?.key, lowest?.key, average, averaged], ['2026-01', '2026-02', 56_250, 4]);
+  assert.deepEqual(monthPeriods(txns, '2026-06-10', imports, 2).map((p) => p.key), ['2026-05', '2026-06']);
+  assert.deepEqual([extremes(periods.slice(0, 1)).highest, extremes([]).average], [null, 0]);
+});
+
+test('statements side by side, each of its own account and days', () => {
+  const txns = [debit('2026-01-05', 900), debit('2026-02-05', 300), { ...debit('2026-02-05', 80), accountId: 'b' }];
+  const statement = (id: string, accountId: string, from: string, to: string) => ({ ...span(from, to), id, accountId });
+  const periods = statementPeriods(txns, [statement('3', 'b', '2026-02-01', '2026-02-28'), statement('2', 'a', '2026-02-01', '2026-02-28'), statement('1', 'a', '2026-01-01', '2026-01-31')]);
+  assert.deepEqual(periods.map((p) => [p.key, p.spent, p.before?.spent]), [['1', 90_000, undefined], ['3', 8000, undefined], ['2', 30_000, 90_000]]);
+  assert.deepEqual(statementPeriods(txns, [statement('1', 'a', '2025-08-01', '2026-01-31'), statement('2', 'a', '2026-02-01', '2026-02-28')])[1].before, null);
+});
+
+test('what changed between two months, the largest first', () => {
+  assert.deepEqual(categoryChanges([debit('2026-02-01', 100), debit('2026-02-01', 50, 'Fuel'), debit('2026-02-01', 9, 'Bills')], [debit('2026-01-01', 90), debit('2026-01-01', 400, 'Rent'), debit('2026-01-01', 9, 'Bills')]), [
+    { category: 'Rent', spent: 0, was: 40_000, change: -40_000 }, { category: 'Fuel', spent: 5000, was: 0, change: 5000 }, { category: 'Food', spent: 10_000, was: 9000, change: 1000 },
   ]);
 });

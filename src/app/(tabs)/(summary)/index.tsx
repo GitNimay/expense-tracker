@@ -116,7 +116,7 @@ function Month() {
     <Animated.ScrollView
       onScroll={onScroll} scrollEventThrottle={16} contentInsetAdjustmentBehavior="automatic" showsVerticalScrollIndicator={false} style={{ backgroundColor: c.canvas }} contentContainerStyle={PAGE}
       onContentSizeChange={(_, h) => setHeight(h)} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void reload()} tintColor={c.text3} />}>
-      {/* First, so that falling pixels pass behind the words. */}
+      {/* First, so that it is drawn behind the words. */}
       {height > 0 && top > 0 && parts.length > 0 && (
         <Bloom
           parts={parts} bars={bars} barX={inset} barWidth={width - inset - EDGE} width={width} height={height} cx={width / 2} cy={top + radius} radius={radius} dark={dark}

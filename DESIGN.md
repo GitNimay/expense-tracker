@@ -27,7 +27,7 @@ Nothing is heavier than medium. Large type is tracked tighter. Never set `fontWe
 
 ## Motion
 
-- **Pixels are the money.** On Home the month is a bloom of tiny square pixels, divided between the categories by their share. Scrolling lets it fall into a bar beside each category. One shader draws all of it (`src/ui/bloom-canvas.tsx`), and touching, swiping and scrolling can interrupt each other. The charts in Spending and Invest use the same pixels.
+- **Pixels are the money.** On Home the month is a bloom of tiny square pixels, divided between the categories by their share. Scrolling lifts it out through the top of the screen, never down over the words; a bar beside each category stays. One shader draws all of it (`src/ui/bloom-canvas.tsx`), and touching, swiping and scrolling can interrupt each other. The charts in Spending and Invest use the same pixels.
 - **Light is for arriving.** Soft colour moves behind the lock and clears when the app opens (`src/ui/glow-canvas.tsx`). It is never behind a list.
 - Whatever can be pressed gives a little under the finger (`Press`). Words and amounts that change rise into place (`Swap`).
 - Springs, never fixed-length curves, for anything a finger can change. Nothing moves without a cause, and drawing stops when there is nothing left to show.
@@ -39,4 +39,4 @@ Four, all in `src/ui/haptics.ts`: another one is picked, the app is unlocked, an
 
 ## Sections
 
-Home (the month), Spending (everything except investments), Invest (SIPs and platforms), Activity (every transaction). Settings and imports open from Home. Tab bar, back swipe and headers are the iPhone's own.
+Home (the month), Dashboard (months or statements side by side: amber is the highest, green the lowest, grey the rest), Spending (everything except investments), Invest (SIPs and platforms), Activity (every transaction). Settings and imports open from Home. Tab bar, back swipe and headers are the iPhone's own.
