@@ -126,13 +126,16 @@ function Month() {
       <TopBar title={monthName(month)} month>{buttons}</TopBar>
       <StaleNotice />
 
+      {/* Measured out here: on iOS the detector is a view of its own, in which its child is always at 0. */}
+      <View onLayout={(e) => setTop(e.nativeEvent.layout.y)} style={{ marginTop: 20, marginHorizontal: -EDGE }}>
       <GestureDetector gesture={gesture}>
         <View
-          onLayout={(e) => setTop(e.nativeEvent.layout.y)} accessible accessibilityRole="adjustable" accessibilityLabel={`Spending by category. ${list.map((x) => `${x.category} ${percent(x.share)}`).join(', ')}`}
+          accessible accessibilityRole="adjustable" accessibilityLabel={`Spending by category. ${list.map((x) => `${x.category} ${percent(x.share)}`).join(', ')}`}
           accessibilityHint="Changes the month" accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => go(e.nativeEvent.actionName === 'increment' ? later : earlier)}
-          style={{ height: radius * 2, marginTop: 20, marginHorizontal: -EDGE }}
+          style={{ height: radius * 2 }}
         />
       </GestureDetector>
+      </View>
 
       <View style={{ alignItems: 'center', marginTop: 22, gap: 2 }} accessible accessibilityLiveRegion="polite" accessibilityLabel={ring ? `${ring.category}, ${formatINR(ring.spent)}` : `${formatINR(spent)} spent`}>
         <Rolling paise={ring?.spent ?? spent} />

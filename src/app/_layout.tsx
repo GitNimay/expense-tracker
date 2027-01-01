@@ -9,7 +9,7 @@ import '../ui/look.ts';
 import { LockGate, useSettled } from '../ui/lock.tsx';
 import { useMonthEndReminder } from '../ui/reminder';
 import { setupLinkWaiting } from '../ui/setup-link.ts';
-import { useColors, useNavTheme } from '../ui/theme.ts';
+import { useColors, useDark, useNavTheme } from '../ui/theme.ts';
 
 export default function RootLayout() {
   return (
@@ -28,6 +28,7 @@ export default function RootLayout() {
 
 function Screens() {
   const c = useColors();
+  const dark = useDark();
   const { connection, snapshot, error } = useData();
   const ready = connection !== undefined;
   useSettled(connection === null || !!snapshot || !!error);
@@ -38,8 +39,9 @@ function Screens() {
   useMonthEndReminder();
 
   if (!ready) return <View style={{ flex: 1, backgroundColor: c.canvas }} />;
+  // Said outright: left to itself iOS colours the clock for the iPhone's mode, not for one picked in Settings.
   return (
-    <Stack screenOptions={{ headerShown: false }}>
+    <Stack screenOptions={{ headerShown: false, statusBarStyle: dark ? 'light' : 'dark' }}>
       <Stack.Protected guard={!!connection} redirectTo="setup">
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="import" options={{ presentation: 'modal', gestureEnabled: false }} />
