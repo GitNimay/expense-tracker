@@ -8,13 +8,38 @@ export type PdfResult =
 
 /** `merchant` is already redacted; it stays on the phone and is never uploaded. */
 export type ParsedTxn = Txn & { merchant: string };
+/** Numbers only, never statement text, so it is safe to show. */
+export type StatementCheck = {
+  /** As printed, or else worked out from the first row's balance. Negative when money is owed (a credit card). */
+  openingPaise: number | null;
+  /** As printed, or else the last row's balance. */
+  closingPaise: number | null;
+  /** closing - (opening + in - out); null when a printed balance is missing */
+  differencePaise: number | null;
+  /** Where it goes wrong, in order; empty when reconciled. At most 20. */
+  issues: {
+    /**
+     * gap: the balance jumps by something other than the row's amount; `amountPaise` is the unexplained part.
+     * unread: a row was there but could not be read; `amountPaise` is what it moved the balance by, if known.
+     * totals: the bank's own printed totals or counts differ; `amountPaise` is by how much, null for a count.
+     * no-balance: nothing is printed to check the rows against.
+     */
+    kind: 'gap' | 'unread' | 'totals' | 'no-balance';
+    /** Date of the row after the problem; null at the end of the statement. */
+    date: string | null;
+    /** Never negative. */
+    amountPaise: number | null;
+  }[];
+};
 export type ParsedStatement = {
   bank: Bank;
   last4: string | null; // phone only
   periodStart: string;
   periodEnd: string;
-  /** opening + credits - debits === closing. A CSV without printed balances can't show that rows are missing at its ends. */
+  /** True only when `check` has no issues. A statement without a printed opening or closing balance can't show that rows are missing at its ends. */
   reconciled: boolean;
+  /** Why it is, or is not, reconciled. */
+  check: StatementCheck;
   txns: ParsedTxn[];
 };
 export type ReadResult =

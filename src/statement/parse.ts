@@ -2,19 +2,22 @@
 import type { Bank } from '../contract.ts';
 import { categorize } from './categorize.ts';
 import { merchantFrom } from './redact.ts';
-import type { MerchantRules, ParsedTxn, PdfWord, ReadResult } from './types.ts';
+import type { MerchantRules, ParsedTxn, PdfWord, ReadResult, StatementCheck } from './types.ts';
 
 type Side = ParsedTxn['direction'];
 type Money = { paise: number; side: Side | null };
 type Role = 'date' | 'valueDate' | 'text' | 'ref' | 'debit' | 'credit' | 'amount' | 'balance';
-/** `date` is null when the cell looked like a date but is not one. */
-type Row = { date: string | null; lines: string[] } & { [K in 'debit' | 'credit' | 'amount' | 'balance']?: Money };
-type Table = { rows: Row[]; opening: number | null; closing: number | null; /** lines that were not understood */ problems: number };
+/** `date` is null when the cell looked like a date but is not one, or when a line with money has no date at all. */
+type Row = { date: string | null; lines: string[]; /** PDF: where each money column's value ends */ ends?: Partial<Record<Role, number>> } & { [K in 'debit' | 'credit' | 'amount' | 'balance']?: Money };
+/** `rows` includes the lines that were not understood; `settle` decides whether they matter. */
+type Table = { rows: Row[]; opening: number | null; closing: number | null };
+type Issue = StatementCheck['issues'][number];
 
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 const DATE = /^(\d{1,2})[-/. ](\d{1,2}|[a-z]{3,9})[-/. ,']{1,2}(\d{4}|\d{2})(?=$|[\s|,])/i;
-const OPENING = /opening bal|\bb\/f\b|brought forward/i;
-const CLOSING = /closing bal/i;
+// Words can come out of a PDF without the spaces between them.
+const OPENING = /opening\s*bal|\bb\/f\b|brought forward/i;
+const CLOSING = /closing\s*bal/i;
 const TOTALS = /\bc\/f\b|carried forward|\btotals?\b|\bsub ?total\b|\bbalance\b/i;
 
 function isoDate(s: string): string | null {
@@ -38,9 +41,9 @@ function roleOf(heading: string): Role | null {
   const h = heading.toLowerCase();
   const out = /withdraw|debit|\bdr\b/.test(h);
   const into = /deposit|credit|\bcr\b/.test(h);
-  if (/\bbal(?:ance)?\b/.test(h)) return 'balance';
+  if (/bal(?:ance)?\b/.test(h)) return 'balance';
   if (/^value/.test(h)) return 'valueDate';
-  if (/\bdate\b/.test(h)) return 'date';
+  if (/date\b/.test(h)) return 'date';
   if (/narration|description|particulars|remarks|details/.test(h)) return 'text';
   if (/chq|cheque|\bref/.test(h)) return 'ref';
   if (out !== into) return out ? 'debit' : 'credit';
@@ -53,59 +56,104 @@ const isTable = (roles: (Role | null)[]) =>
 
 type Draft = { date: string; amountPaise: number; direction: Side; lines: string[] };
 
-/** Direction from the change in balance, checked against the column; then opening + credits - debits must equal closing. */
-function settle({ rows, opening, closing, problems }: Table): { txns: Draft[]; reconciled: boolean } {
-  const amountOf = (r: Row) => [r.debit, r.credit, r.amount].filter((m) => m && m.paise !== 0);
+type Totals = { debits: number; credits: number; debitCount: number | null; creditCount: number | null };
+const sumOf = (txns: Draft[], side: Side) => txns.reduce((sum, t) => sum + (t.direction === side ? t.amountPaise : 0), 0);
+const countOf = (txns: Draft[], side: Side) => txns.filter((t) => t.direction === side).length;
+
+/**
+ * The proof is the chain of balances: from opening to closing, each row must move the balance by exactly its amount.
+ * A line that was not understood only matters where that chain breaks, or beyond a printed end of it.
+ */
+function settle({ rows, opening, closing }: Table, totals?: Totals): { txns: Draft[]; check: StatementCheck } {
+  const amountsOf = (r: Row) => [r.debit, r.credit, r.amount].filter((m) => m !== undefined && m.paise !== 0) as Money[];
   const breaks = (rs: Row[]) => rs.filter((r, i) => {
     const before = rs[i - 1]?.balance;
-    return before && r.balance && Math.abs(signedBalance(r.balance) - signedBalance(before)) !== Math.abs(amountOf(r)[0]?.paise ?? 0);
+    return before && r.balance && Math.abs(signedBalance(r.balance) - signedBalance(before)) !== Math.abs(amountsOf(r)[0]?.paise ?? 0);
   }).length;
-  const newestFirst = [...rows].reverse();
-  const fewer = breaks(newestFirst) - breaks(rows) || (newestFirst[0]?.date ?? '').localeCompare(rows[0]?.date ?? '');
-  const ordered = fewer < 0 ? newestFirst : rows;
+  const dated = rows.filter((r) => r.date);
+  const newestFirst = [...dated].reverse();
+  const fewer = breaks(newestFirst) - breaks(dated) || (newestFirst[0]?.date ?? '').localeCompare(dated[0]?.date ?? '');
+  const ordered = fewer < 0 ? [...rows].reverse() : rows;
 
-  let ok = problems === 0;
+  const txns: Draft[] = [];
+  const found: (Omit<Issue, 'date'> & { at: number; end?: number })[] = []; // at: index of the transaction that follows
+  const ends: Record<Side, number[]> = { debit: [], credit: [] };
+  const report = (kind: Issue['kind'], paise: number | null) => found.push({ kind, at: txns.length, amountPaise: paise === null ? null : Math.abs(paise) });
   let start = opening;
   let running = opening;
-  const txns: Draft[] = [];
+  let net = 0;
+  let unread = false; // since the balance last added up
+  let endPrinted = false;
   for (const r of ordered) {
-    const amounts = amountOf(r);
     const printed = r.balance ? signedBalance(r.balance) : null;
-    if (!amounts.length && [r.debit, r.credit, r.amount].some(Boolean)) { // an explicit zero: nothing moved
-      if (printed !== null && running !== null && printed !== running) ok = false;
-      running = printed ?? running;
-      continue;
-    }
-    if (amounts.length !== 1 || !r.date || amounts[0]!.paise < 0) {
-      ok = false;
-      running = printed ?? null;
-      continue;
-    }
-    const amountPaise = amounts[0]!.paise;
-    const column: Side | null = r.debit?.paise ? 'debit' : r.credit?.paise ? 'credit' : r.amount!.side;
     const change = printed !== null && running !== null ? printed - running : null;
-    const byBalance: Side | null = change !== null && Math.abs(change) === amountPaise ? (change < 0 ? 'debit' : 'credit') : null;
-    if ((change !== null && !byBalance) || (byBalance && column && byBalance !== column)) ok = false;
+    const amounts = amountsOf(r);
+    // An amount out of a narration can land in the other column; the balance says which one is real.
+    const proven = amounts.filter((m) => change !== null && m.paise === Math.abs(change));
+    const amount = amounts.length === 1 ? amounts[0] : proven.length === 1 ? proven[0] : null;
+    const column: Side | null = amount && (amount === r.debit ? 'debit' : amount === r.credit ? 'credit' : amount.side);
+    const byBalance: Side | null = amount && change !== null && Math.abs(change) === amount.paise ? (change < 0 ? 'debit' : 'credit') : null;
     const direction = byBalance ?? column;
-    if (!direction) {
-      ok = false;
-      running = printed ?? null;
+    if (!r.date || !amount || amount.paise < 0 || !direction) {
+      if (change === 0 && !amounts.length) continue; // nothing moved
+      // A lost transaction if it moves the balance; otherwise perhaps only a stray number, which the next balance will tell.
+      if (r.date ? change : byBalance) {
+        report('unread', change);
+        running = printed;
+        net += change!;
+      } else unread = true;
       continue;
     }
-    const signed = direction === 'credit' ? amountPaise : -amountPaise;
-    // Without a printed opening balance, the first row's balance implies it.
-    if (start === null && !txns.length && printed !== null) start = printed - signed;
+    const signed = direction === 'credit' ? amount.paise : -amount.paise;
+    if (change !== null) {
+      if (change !== signed) report(unread ? 'unread' : 'gap', change - signed);
+      else if (column) {
+        const end = r.ends?.[column];
+        if (end !== undefined) ends[direction].push(end);
+        if (column !== direction) found.push({ kind: 'gap', at: txns.length, amountPaise: 2 * amount.paise, end });
+      }
+      unread = false;
+    } else if (running === null && printed !== null) {
+      // Without a printed opening balance, the first printed balance implies it, but not what came before.
+      if (unread) report('unread', null);
+      unread = false;
+      start = printed - net - signed;
+    }
     running = printed ?? (running === null ? null : running + signed);
-    txns.push({ date: r.date, amountPaise, direction, lines: r.lines });
+    net += signed;
+    endPrinted = printed !== null;
+    txns.push({ date: r.date, amountPaise: amount.paise, direction, lines: r.lines });
   }
-  const total = txns.reduce((sum, t) => sum + (t.direction === 'credit' ? t.amountPaise : -t.amountPaise), 0);
-  const end = closing ?? running;
-  return { txns, reconciled: ok && start !== null && end !== null && start + total === end };
+  if (running === null || (closing === null && !endPrinted)) report('no-balance', null);
+  else if (closing !== null && closing !== running) report(unread ? 'unread' : 'gap', closing - running);
+  else if (closing === null && unread) report('unread', null);
+
+  if (totals) {
+    for (const [side, total, count] of [['debit', totals.debits, totals.debitCount], ['credit', totals.credits, totals.creditCount]] as const) {
+      const off = total - sumOf(txns, side);
+      if (off || (count !== null && count !== countOf(txns, side))) report('totals', off || null);
+    }
+  }
+  // A short amount can sit closer to the next heading than to its own. It is in its own column if it ends where the others there end.
+  const misplaced = ({ at, end }: (typeof found)[number]) => {
+    if (end === undefined) return true;
+    const all = ends[txns[at].direction];
+    return all.length < 4 || all.filter((e) => Math.abs(e - end) < 3).length <= all.length / 2;
+  };
+  const read = sumOf(txns, 'credit') - sumOf(txns, 'debit');
+  const end = closing ?? (endPrinted ? running : null);
+  return {
+    txns,
+    check: {
+      openingPaise: start, closingPaise: end, differencePaise: start === null || end === null ? null : end - start - read,
+      issues: found.filter(misplaced).slice(0, 20).map(({ at, ...issue }) => ({ ...issue, date: txns[at]?.date ?? null })),
+    },
+  };
 }
 
 type Found = { bank: Bank; last4: string | null; holder: string; period: [string, string] | null; cardStatement?: boolean };
 
-function finish(drafts: Draft[], reconciled: boolean, found: Found, rules: MerchantRules): ReadResult {
+function finish(drafts: Draft[], check: StatementCheck, found: Found, rules: MerchantRules): ReadResult {
   if (!drafts.length) return { status: 'unsupported', reason: 'No transactions were found in this statement.' };
   const seen = new Map<string, number>();
   const txns = drafts.map(({ date, amountPaise, direction, lines }): ParsedTxn => {
@@ -119,7 +167,10 @@ function finish(drafts: Draft[], reconciled: boolean, found: Found, rules: Merch
   const dates = [...txns.map((t) => t.date), ...(found.period ?? [])].sort();
   return {
     status: 'ok',
-    statement: { bank: found.bank, last4: found.last4, periodStart: dates[0], periodEnd: dates[dates.length - 1], reconciled, txns },
+    statement: {
+      bank: found.bank, last4: found.last4, periodStart: dates[0], periodEnd: dates[dates.length - 1],
+      reconciled: !check.issues.length && check.differencePaise === 0, check, txns,
+    },
   };
 }
 
@@ -147,10 +198,26 @@ function describe(about: string): Found {
 type Line = { page: number; y: number; h: number; words: PdfWord[]; text: string };
 type Column = { x: number; r: number; role: Role | null };
 
+/** Neighbouring cells can come out as one word: "01/04/24UPI", "456.5011,889.17". Widths are shared out per character. */
+function unglue(w: PdfWord): PdfWord[] {
+  const amounts = /^(?:\d[\d,]*\.\d\d){2,}$/.test(w.text) ? w.text.match(/\d[\d,]*\.\d\d/g)! : null;
+  let at = 0;
+  return (amounts ?? w.text.split(/^(\d\d\/\d\d\/(?:\d{4}|\d\d))(?=[a-z])/i).filter(Boolean)).map((text) => {
+    const before = at;
+    at += text.length;
+    // The space between two columns is part of the word; digits are about half as wide as high.
+    const width = Math.min((w.w * text.length) / w.text.length, amounts ? 0.5 * w.h * text.length : Infinity);
+    return { ...w, text, w: width, x: before && at === w.text.length ? w.x + w.w - width : w.x + (w.w * before) / w.text.length };
+  });
+}
+/** The opposite: "12,3" and "45.67" with no room for a space between them. */
+const isSplit = (a: PdfWord, b: PdfWord) => b.x - (a.x + a.w) < 0.15 * b.h && !money(a.text) && !DATE.test(a.text)
+  && /^[\d,./]+$/.test(a.text + b.text) && Boolean(money(a.text + b.text) || isoDate(a.text + b.text));
+
 function toLines(words: PdfWord[]): Line[] {
   const middle = (w: PdfWord) => w.y + w.h / 2;
   const groups: PdfWord[][] = [];
-  for (const w of [...words].sort((a, b) => a.page - b.page || middle(a) - middle(b))) {
+  for (const w of words.flatMap(unglue).sort((a, b) => a.page - b.page || middle(a) - middle(b))) {
     const group = groups.at(-1);
     if (group && group[0].page === w.page && middle(w) - middle(group[0]) < 0.5 * Math.max(w.h, group[0].h)) group.push(w);
     else groups.push([w]);
@@ -159,8 +226,9 @@ function toLines(words: PdfWord[]): Line[] {
     const line: PdfWord[] = [];
     for (const w of group.sort((a, b) => a.x - b.x)) {
       const last = line.at(-1);
+      if (last && last.text === w.text && w.x - last.x < 0.2 * w.h) continue; // bold faked by printing twice
       // "1,234.00 Cr" is one value.
-      if (last && /^\(?(?:cr|dr)\.?\)?$/i.test(w.text) && money(last.text) && w.x - (last.x + last.w) < 2 * w.h) {
+      if (last && (isSplit(last, w) || (/^\(?(?:cr|dr)\.?\)?$/i.test(w.text) && money(last.text) && w.x - (last.x + last.w) < 2 * w.h))) {
         line[line.length - 1] = { ...last, text: last.text + w.text, w: w.x + w.w - last.x };
       } else line.push(w);
     }
@@ -170,7 +238,7 @@ function toLines(words: PdfWord[]): Line[] {
   });
 }
 
-const HEADING = /^(?:date|txn|tran|transaction|posting|post|value|dt|dat|narration|description|particulars|remarks|details|chq|cheque|ref|reference|no|number|withdrawals?|deposits?|debits?|credits?|dr|cr|amount|amt|balance|bal|closing|running|inr|rs|in|s|sl|sr|serial|mode|type|init|br|branch|code|id|and|)$/;
+const HEADING = /^(?:date|txn|tran|transaction|posting|post|value|dt|dat|narration|description|particulars|remarks|details|chq|cheque|ref|reference|no|number|withdrawals?|deposits?|debits?|credits?|dr|cr|amount|amt|balance|bal|closing|running|inr|rs|in|s|sl|sr|serial|mode|type|init|br|branch|code|id|and)*$/;
 const isHeading = (l: Line) => l.words.every((w) => w.text.toLowerCase().split(/[^a-z\d]+/).every((part) => HEADING.test(part)));
 
 /** Column headings printed on one to `max` lines starting at `lines[i]`. */
@@ -212,8 +280,11 @@ function datesIn(line: Line) {
   return found;
 }
 
+/** The labels over HDFC's own totals. */
+const isSummary = (l: Line) => OPENING.test(l.text) && CLOSING.test(l.text) && /debit|dr\s*count/i.test(l.text);
+
 function readTable(lines: Line[]): (Table & { about: string }) | null {
-  const table: Table = { rows: [], opening: null, closing: null, problems: 0 };
+  const table: Table = { rows: [], opening: null, closing: null };
   const about: string[] = [];
   let columns: Column[] | null = null;
   let dateX: number | null = null; // where transaction dates start, learned from the first row
@@ -264,7 +335,8 @@ function readTable(lines: Line[]): (Table & { about: string }) | null {
       i = header.next - 1;
       continue;
     }
-    if (inTable && /statement summary|end of (?:the )?statement/i.test(line.text)) inTable = false;
+    // A last page can hold HDFC's summary without repeating the column headings.
+    if (inTable && (/statement\s*summary|^\W*summary\W*$|end\s*of\s*(?:the\s*)?statement/i.test(line.text) || isSummary(line))) inTable = false;
     if (!inTable || !columns) {
       about.push(line.text);
       continue;
@@ -285,6 +357,7 @@ function readTable(lines: Line[]): (Table & { about: string }) | null {
       for (const u of used) if (near(u).role === role) used.delete(u);
       used.add(w);
       row[role] = value;
+      (row.ends ??= {})[role] = w.x + w.w;
     }
     const amounts = Boolean(row.debit || row.credit || row.amount);
     const hasMoney = amounts || Boolean(row.balance);
@@ -300,7 +373,7 @@ function readTable(lines: Line[]): (Table & { about: string }) | null {
     const date = dates.find((d) => (dateX === null ? hasMoney && offset(d, main) < 20 : Math.abs(d.x - dateX) < 12));
 
     if (!amounts && (date || row.balance) && (OPENING.test(line.text) || CLOSING.test(line.text))) {
-      if (!row.balance) table.problems++;
+      if (!row.balance) table.rows.push(row);
       else if (OPENING.test(line.text)) table.opening ??= signedBalance(row.balance);
       else table.closing = signedBalance(row.balance);
       continue;
@@ -312,7 +385,6 @@ function readTable(lines: Line[]): (Table & { about: string }) | null {
       if (words.length) textX = words[0].x;
       row.date = date.iso;
       row.lines = [words.map((w) => w.text).join(' ')];
-      if (!hasMoney) table.problems++;
       centred ??= pending.length > 0;
       const entry = { row, y: line.y, page: line.page };
       share(entry);
@@ -321,8 +393,9 @@ function readTable(lines: Line[]): (Table & { about: string }) | null {
       continue;
     }
     if (hasMoney) {
-      // An amount with no date beside it: a total, or a transaction we cannot place.
-      if (!OPENING.test(line.text) && !CLOSING.test(line.text) && !TOTALS.test(line.text)) table.problems++;
+      // An amount with no date beside it: a total, something in a page header ("OD Limit : 0.00"), or a transaction we cannot place.
+      const moved = [row.debit, row.credit, row.amount, row.balance].some((m) => m?.paise);
+      if (moved && !OPENING.test(line.text) && !CLOSING.test(line.text) && !TOTALS.test(line.text)) table.rows.push(row);
       continue;
     }
     const words = line.words.filter((w) => !isRef(w));
@@ -334,23 +407,24 @@ function readTable(lines: Line[]): (Table & { about: string }) | null {
   return columns && { ...table, about: about.join('\n') };
 }
 
-/** HDFC prints its own totals: opening, Dr count, Cr count, debits, credits, closing. */
-function checkSummary(lines: Line[], table: Table) {
-  const at = lines.findIndex((l) => /opening bal/i.test(l.text) && /dr count/i.test(l.text));
-  if (at < 0) return;
-  const line = lines.slice(at + 1, at + 4).find((l) => l.words.filter((w) => money(w.text)).length === 4);
-  const values = line?.words.flatMap((w) => money(w.text) ?? []) ?? [];
-  const counts = line?.words.filter((w) => /^\d+$/.test(w.text)).map((w) => Number(w.text)) ?? [];
-  if (values.length !== 4 || counts.length !== 2) {
-    table.problems++;
-    return;
+/**
+ * HDFC prints its own totals: opening, debits, credits, closing, and how many of each. They may be spread over several lines, so they
+ * are told apart by their order from left to right. Null when they can't be made out; then the balances alone are the proof.
+ */
+function readSummary(lines: Line[]): (Totals & { opening: number; closing: number }) | null {
+  const at = lines.findLastIndex(isSummary);
+  if (at < 0) return null;
+  const values: PdfWord[] = [];
+  const counts: PdfWord[] = [];
+  for (const l of lines.slice(at + 1, at + 7)) {
+    if (l.words.some((w) => !money(w.text) && !/^\d{1,5}$/.test(w.text))) continue;
+    for (const w of l.words) (money(w.text) ? values : counts).push(w);
   }
-  table.opening = signedBalance(values[0]);
-  table.closing = signedBalance(values[3]);
-  return { debits: values[1].paise, credits: values[2].paise, debitCount: counts[0], creditCount: counts[1] };
+  if (values.length !== 4) return null;
+  const [opening, debits, credits, closing] = values.sort((a, b) => a.x - b.x).map((w) => signedBalance(money(w.text)!));
+  const [debitCount, creditCount] = counts.length === 2 ? counts.sort((a, b) => a.x - b.x).map((w) => Number(w.text)) : [null, null];
+  return { opening, debits, credits, closing, debitCount, creditCount };
 }
-
-const sumOf = (txns: Draft[], side: Side) => txns.reduce((sum, t) => sum + (t.direction === side ? t.amountPaise : 0), 0);
 
 /** HDFC credit card. There is no running balance, so it is only accepted when its printed totals match the rows exactly. */
 function readCard(lines: Line[], rules: MerchantRules): ReadResult {
@@ -373,7 +447,12 @@ function readCard(lines: Line[], rules: MerchantRules): ReadResult {
   }
   const debits = sumOf(txns, 'debit');
   if (sumOf(txns, 'credit') !== payments || ![purchases, purchases + charges].includes(debits)) return failed;
-  return finish(txns, opening - payments + purchases + charges === due && debits === purchases + charges, { ...describe(about.join('\n')), cardStatement: true }, rules);
+  const differencePaise = opening - payments + debits - due;
+  const check: StatementCheck = {
+    openingPaise: 0 - opening, closingPaise: 0 - due, differencePaise,
+    issues: [purchases + charges - debits, differencePaise].filter(Boolean).slice(0, 1).map((off) => ({ kind: 'totals', date: null, amountPaise: Math.abs(off) })),
+  };
+  return finish(txns, check, { ...describe(about.join('\n')), cardStatement: true }, rules);
 }
 
 export function parsePdf(words: PdfWord[], rules: MerchantRules): ReadResult {
@@ -386,12 +465,9 @@ export function parsePdf(words: PdfWord[], rules: MerchantRules): ReadResult {
     }
     return { status: 'unsupported', reason: 'No table with dates, amounts and a balance was found in this PDF.' };
   }
-  const totals = checkSummary(lines, table);
-  const { txns, reconciled } = settle(table);
-  const matches = !totals || (sumOf(txns, 'debit') === totals.debits && sumOf(txns, 'credit') === totals.credits
-    && txns.filter((t) => t.direction === 'debit').length === totals.debitCount
-    && txns.filter((t) => t.direction === 'credit').length === totals.creditCount);
-  return finish(txns, reconciled && matches, describe(table.about), rules);
+  const totals = readSummary(lines);
+  const { txns, check } = settle({ ...table, opening: totals?.opening ?? table.opening, closing: totals?.closing ?? table.closing }, totals ?? undefined);
+  return finish(txns, check, describe(table.about), rules);
 }
 
 // ---- CSV ----------------------------------------------------------------------------------------------------------
@@ -431,7 +507,7 @@ export function parseCsv(text: string, rules: MerchantRules): ReadResult {
     const roles = heading.map((h, i) => (flag[i] ? null : roleOf(h)));
     const textAt = roles.indexOf('text');
     const dateAt = roles.includes('date') ? roles.indexOf('date') : roles.indexOf('valueDate');
-    const table: Table = { rows: [], opening: null, closing: null, problems: 0 };
+    const table: Table = { rows: [], opening: null, closing: null };
     const about = [...all.slice(0, at).map((r) => r.join(' ').trim())];
     for (const raw of all.slice(at + 1)) {
       let r = raw;
@@ -452,21 +528,20 @@ export function parseCsv(text: string, rules: MerchantRules): ReadResult {
       const hasMoney = Boolean(row.debit || row.credit || row.amount || row.balance);
       const looksDated = DATE.test(r[dateAt] ?? '');
       if (!(row.debit?.paise || row.credit?.paise || row.amount?.paise) && (OPENING.test(line) || CLOSING.test(line))) {
-        if (!row.balance) table.problems++;
+        if (!row.balance) table.rows.push(row);
         else if (OPENING.test(line)) table.opening ??= signedBalance(row.balance);
         else table.closing = signedBalance(row.balance);
       } else if (looksDated) {
         row.date = isoDate(r[dateAt]);
-        if (unread || !hasMoney) table.problems++;
         table.rows.push(row);
-      } else if ((hasMoney || (unread && r.length >= heading.length)) && (/\d/.test(r[dateAt] ?? '') || !TOTALS.test(line))) table.problems++;
+      } else if ((hasMoney || (unread && r.length >= heading.length)) && (/\d/.test(r[dateAt] ?? '') || !TOTALS.test(line))) table.rows.push(row);
       else about.push(line);
     }
     const found = describe(about.join('\n'));
     // HDFC's own download has no bank name in it, but its headings are distinctive.
     if (found.bank === 'Other' && /narration/i.test(heading.join()) && /value dat/i.test(heading.join()) && /closing balance/i.test(heading.join())) found.bank = 'HDFC';
-    const { txns, reconciled } = settle(table);
-    return finish(txns, reconciled, found, rules);
+    const { txns, check } = settle(table);
+    return finish(txns, check, found, rules);
   }
   return { status: 'unsupported', reason: 'No row with column names such as Date, Narration and Balance was found in this file.' };
 }

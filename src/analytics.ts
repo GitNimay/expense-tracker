@@ -1,7 +1,8 @@
 // Pure functions over the snapshot. Money is integer paise; dates are 'YYYY-MM-DD' and months 'YYYY-MM' strings.
 //
-// Spent = debits minus refunds (credits) in spending categories; NON_SPENDING is ignored.
-// Received = credits minus reversals in Income. Transfers and Investments are neither.
+// Spent = debits minus refunds (credits) in spending categories.
+// Received = credits in Income, Transfers and Investments, minus Income reversals. Invested = debits in Investments.
+// Moved = debits in Transfers. A transfer between two accounts in the app is neither received nor moved.
 //
 // `asOf` is the last day the data covers, from dataThrough(). Statements lag behind the calendar, so a month is
 // "in progress" until the data, not just today's date, reaches its end.
@@ -14,11 +15,20 @@ type Imports = Snapshot['imports'];
 /** txnId -> merchant. Transactions without an entry are skipped by the merchant functions. */
 type Merchants = Record<string, string>;
 
+export type Flow = 'in' | 'spent' | 'invested' | 'moved';
+export type Cadence = 'weekly' | 'fortnightly' | 'monthly';
 export type CategoryTotal = { category: Category; spent: number; /** 0..1 */ share: number };
 export type MonthSummary = {
   month: string;
   spent: number;
+  /** All money in. */
   received: number;
+  /** Largest first; adds up to `received`. */
+  inBySource: { category: 'Income' | 'Transfers' | 'Investments'; amount: number }[];
+  invested: number;
+  moved: number;
+  /** Credits in spending categories, already taken off `spent`. */
+  refunds: number;
   /** Largest first. Categories whose refunds cover their debits are left out; shares add up to 1. */
   byCategory: CategoryTotal[];
   /** True: label the month "so far". `previous` then covers only the same days of the previous month. */
@@ -28,10 +38,14 @@ export type MonthSummary = {
   /** null when statements do not cover the previous month: no data is not the same as no spending. */
   previous: { month: string; spent: number; change: number; /** 0.25 = 25% more; null if it was 0 */ changeRatio: number | null } | null;
 };
-export type TrendPoint = { month: string; spent: number; received: number; inProgress: boolean; /** No statement covers it: 0 means unknown, not nothing spent. */ noData: boolean };
+export type TrendPoint = { month: string; spent: number; received: number; invested: number; inProgress: boolean; /** No statement covers it: 0 means unknown, not nothing spent. */ noData: boolean };
 export type Recurring = {
-  merchant: string; category: Category; /** median */ amountPaise: number; count: number;
+  merchant: string; category: Category; cadence: Cadence; /** median */ amountPaise: number; count: number;
   lastDate: string; /** Well before asOf means it has probably stopped. */ nextDate: string;
+};
+export type Plan = {
+  merchant: string; cadence: Cadence; amountPaise: number; count: number; lastDate: string; nextDate: string;
+  /** What it comes to in an average month. */ perMonthPaise: number;
 };
 export type Increase = { category: Category; spent: number; /** prior 3 months */ average: number };
 
@@ -39,7 +53,6 @@ const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 const signed = (t: StoredTxn) => (t.direction === 'debit' ? t.amountPaise : -t.amountPaise);
 const isSpending = (t: StoredTxn) => !NON_SPENDING.includes(t.category);
 const spentIn = (txns: Txns) => Math.max(0, sum(txns.filter(isSpending).map(signed)));
-const receivedIn = (txns: Txns) => Math.max(0, -sum(txns.filter((t) => t.category === 'Income').map(signed)));
 const inMonth = (txns: Txns, month: string) => txns.filter((t) => t.date.startsWith(month));
 const group = <T, K>(items: T[], key: (item: T) => K) => {
   const map = new Map<K, T[]>();
@@ -51,6 +64,45 @@ const group = <T, K>(items: T[], key: (item: T) => K) => {
   return map;
 };
 
+/** Every transaction belongs to exactly one flow, so the month adds up. */
+export const flowOf = (t: Pick<StoredTxn, 'category' | 'direction'>): Flow => {
+  if (!NON_SPENDING.includes(t.category)) return 'spent'; // a credit is a refund
+  if (t.category === 'Income' || t.direction === 'credit') return 'in'; // an Income debit is a reversal
+  return t.category === 'Investments' ? 'invested' : 'moved';
+};
+/** Plain credits and debits of any list. */
+export const totals = (txns: Txns) => {
+  const of = (direction: StoredTxn['direction']) => sum(txns.filter((t) => t.direction === direction).map((t) => t.amountPaise));
+  return { in: of('credit'), out: of('debit') };
+};
+
+/** Leaves out both halves of a transfer between two accounts in the app. Needs every month: halves can fall either side of one.
+ *  ponytail: the same amount sent out and received from someone else within 3 days looks identical. */
+function withoutOwnTransfers(txns: Txns): Txns {
+  const own = new Set<string>();
+  const transfers = txns.filter((t) => t.category === 'Transfers').sort((a, b) => a.date.localeCompare(b.date));
+  for (const same of group(transfers, (t) => t.amountPaise).values()) {
+    for (const out of same.filter((t) => t.direction === 'debit')) {
+      const apart = (t: StoredTxn) => Math.abs(dayNumber(t.date) - dayNumber(out.date));
+      const [match] = same
+        .filter((t) => t.direction === 'credit' && t.accountId !== out.accountId && !own.has(t.id) && apart(t) <= 3)
+        .sort((a, b) => apart(a) - apart(b));
+      if (match) own.add(out.id).add(match.id);
+    }
+  }
+  return txns.filter((t) => !own.has(t.id));
+}
+
+/** Everything but spending. Expects withoutOwnTransfers(). */
+function otherFlows(txns: Txns) {
+  const inBySource = (['Income', 'Transfers', 'Investments'] as const)
+    .map((category) => ({ category, amount: -sum(txns.filter((t) => t.category === category && flowOf(t) === 'in').map(signed)) }))
+    .filter((s) => s.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+  const out = (flow: Flow) => sum(txns.filter((t) => flowOf(t) === flow).map((t) => t.amountPaise));
+  return { received: sum(inBySource.map((s) => s.amount)), inBySource, invested: out('invested'), moved: out('moved') };
+}
+
 export function addMonths(month: string, n: number): string {
   const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 + n;
   return `${String(Math.floor(index / 12)).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`;
@@ -58,6 +110,7 @@ export function addMonths(month: string, n: number): string {
 export const daysInMonth = (month: string) =>
   new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
 const dayNumber = (date: string) => Date.parse(date + 'T00:00:00Z') / 86_400_000;
+const addDays = (date: string, n: number) => new Date((dayNumber(date) + n) * 86_400_000).toISOString().slice(0, 10);
 
 /** Last day the data covers. `today` is the phone's local date as 'YYYY-MM-DD'.
  *  ponytail: uses the furthest statement of any account; go per account if they are imported weeks apart. */
@@ -104,7 +157,8 @@ export function monthSummary(txns: Txns, month: string, asOf: string, imports: I
   const before = inMonth(txns, previousMonth);
   const beforeSpent = spentIn(inProgress ? before.filter((t) => Number(t.date.slice(8)) <= throughDay) : before);
   return {
-    month, spent, received: receivedIn(current), inProgress, throughDay,
+    month, spent, ...otherFlows(inMonth(withoutOwnTransfers(txns), month)), inProgress, throughDay,
+    refunds: totals(current.filter(isSpending)).in,
     byCategory: categories.map((c) => ({ ...c, share: c.spent / categorySum })),
     previous: before.length && covered(imports, previousMonth, inProgress ? throughDay : daysInMonth(previousMonth))
       ? {
@@ -118,11 +172,13 @@ export function monthSummary(txns: Txns, month: string, asOf: string, imports: I
 /** `count` months ending with `endMonth`, oldest first. Months without transactions are zeros. */
 export function monthlyTrend(txns: Txns, endMonth: string, count: number, asOf: string, imports: Imports): TrendPoint[] {
   const byMonth = group(txns, (t) => t.date.slice(0, 7));
+  const flowsByMonth = group(withoutOwnTransfers(txns), (t) => t.date.slice(0, 7));
   return Array.from({ length: count }, (_, i) => {
     const month = addMonths(endMonth, i - count + 1);
     const ts = byMonth.get(month) ?? [];
     const noData = !ts.length && !covered(imports, month, daysInMonth(month));
-    return { month, spent: spentIn(ts), received: receivedIn(ts), inProgress: coverage(month, asOf).inProgress, noData };
+    const { received, invested } = otherFlows(flowsByMonth.get(month) ?? []);
+    return { month, spent: spentIn(ts), received, invested, inProgress: coverage(month, asOf).inProgress, noData };
   });
 }
 
@@ -133,6 +189,13 @@ export function dailySpending(txns: Txns, month: string): { date: string; spent:
     const date = `${month}-${String(i + 1).padStart(2, '0')}`;
     return { date, spent: spentIn(byDate.get(date) ?? []) };
   });
+}
+
+/** Running total of spending, one entry per calendar day, ending at the month's `spent`. Refunds lower it, never below 0. */
+export function cumulative(txns: Txns, month: string): number[] {
+  const byDay = group(inMonth(txns, month).filter(isSpending), (t) => Number(t.date.slice(8)));
+  let total = 0;
+  return Array.from({ length: daysInMonth(month) }, (_, i) => Math.max(0, (total += sum((byDay.get(i + 1) ?? []).map(signed)))));
 }
 
 export const biggestExpenses = (txns: Txns, month: string, limit = 5): StoredTxn[] =>
@@ -152,8 +215,60 @@ export const topMerchants = (txns: Txns, merchants: Merchants, month: string, li
     .sort((a, b) => b.spent - a.spent)
     .slice(0, limit);
 
-/** Same merchant, amounts within 20%, 3 or more payments in a row 25 to 36 days apart.
- *  ponytail: one missed month ends the run, and weekly or yearly payments are not looked for. */
+// Shortest first: every fourth payment of a weekly plan also looks monthly.
+const CADENCES = [
+  { cadence: 'weekly', days: 7, from: 6, to: 8, perYear: 52 },
+  { cadence: 'fortnightly', days: 14, from: 13, to: 16, perYear: 26 },
+  { cadence: 'monthly', days: 30, from: 25, to: 36, perYear: 12 },
+] as const;
+type Run = { ts: StoredTxn[]; /** The last step was on schedule. */ steady: boolean };
+
+/**
+ * Runs of similar payments a week, a fortnight or a month apart. After a step on schedule, one may be missed, or come up
+ * to 3 days off it (bank holidays).
+ * `sip`: the category already says these are investments, so equal plans on different days are told apart, 3 payments are
+ * enough, and 2 if monthly and there are no others: a third would hide a new plan for another month. Expenses need more
+ * proof (3 monthly, 4 otherwise), and a payment in between ends the run: a favourite restaurant is not a subscription.
+ */
+function schedules(payments: StoredTxn[], sip: boolean) {
+  let left = [...payments].sort((a, b) => a.date.localeCompare(b.date));
+  return CADENCES.flatMap((c) => {
+    const every = (gap: number, n = 1) => gap >= c.from * n && gap <= c.to * n;
+    const runs: Run[] = [];
+    for (const t of left) {
+      const since = (earlier?: StoredTxn) => (earlier ? dayNumber(t.date) - dayNumber(earlier.date) : 0);
+      const open = sip ? runs : runs.slice(-1);
+      if (!sip && open.length && since(open[0].ts.at(-1)) === 0) continue; // paid twice that day
+      const [next] = open.flatMap((run) => {
+        const gap = since(run.ts.at(-1));
+        const near = gap >= c.from - 3 && gap <= c.to + 3;
+        const steady = every(gap) || (near && every(since(run.ts.at(-2)), 2)); // or back on schedule after a shifted one
+        return steady || (run.steady && (near || every(gap, 2))) ? [{ run, steady, off: Math.abs(gap - c.days) }] : [];
+      }).sort((a, b) => Number(b.steady) - Number(a.steady) || a.off - b.off);
+      if (next) {
+        next.run.ts.push(t);
+        next.run.steady = next.steady;
+      } else runs.push({ ts: [t], steady: false });
+    }
+    const monthly = c.cadence === 'monthly';
+    const found = runs.filter(({ ts }) => ts.length >= (sip ? (monthly && ts.length === payments.length ? 2 : 3) : monthly ? 3 : 4));
+    const used = new Set(found.flatMap((run) => run.ts));
+    left = left.filter((t) => !used.has(t));
+    return found.map(({ ts }) => {
+      const lastDate = ts.at(-1)!.date;
+      const nextMonth = addMonths(lastDate.slice(0, 7), 1);
+      const nextDay = Math.min(Number(lastDate.slice(8)), daysInMonth(nextMonth));
+      const amounts = ts.map((t) => t.amountPaise).sort((a, b) => a - b);
+      return {
+        ...c, category: ts.at(-1)!.category, amountPaise: amounts[amounts.length >> 1], count: ts.length, lastDate,
+        nextDate: monthly ? `${nextMonth}-${String(nextDay).padStart(2, '0')}` : addDays(lastDate, c.days),
+      };
+    });
+  });
+}
+
+/** Same merchant, amounts within 20%, on a schedule. The latest run of each wins.
+ *  ponytail: yearly payments are not looked for. */
 export function recurringPayments(txns: Txns, merchants: Merchants): Recurring[] {
   const payments = txns.filter((t) => t.direction === 'debit' && isSpending(t) && named(merchants, t));
   const found: Recurring[] = [];
@@ -165,26 +280,42 @@ export function recurringPayments(txns: Txns, merchants: Merchants): Recurring[]
       else clusters.push([t]);
     }
     for (const cluster of clusters) {
-      let best: StoredTxn[] = [];
-      let run: StoredTxn[] = [];
-      for (const t of cluster.sort((a, b) => a.date.localeCompare(b.date))) {
-        const gap = run.length ? dayNumber(t.date) - dayNumber(run.at(-1)!.date) : 0;
-        if (run.length && gap === 0) continue; // paid twice that day
-        run = gap >= 25 && gap <= 36 ? [...run, t] : [t];
-        if (run.length >= 3) best = run; // the latest run wins
-      }
-      if (!best.length) continue;
-      const last = best.at(-1)!;
-      const nextMonth = addMonths(last.date.slice(0, 7), 1);
-      const nextDay = Math.min(Number(last.date.slice(8)), daysInMonth(nextMonth));
-      const amounts = best.map((t) => t.amountPaise).sort((a, b) => a - b);
-      found.push({
-        merchant, category: last.category, amountPaise: amounts[amounts.length >> 1], count: best.length,
-        lastDate: last.date, nextDate: `${nextMonth}-${String(nextDay).padStart(2, '0')}`,
-      });
+      const [latest] = schedules(cluster, false).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
+      if (!latest) continue;
+      const { category, cadence, amountPaise, count, lastDate, nextDate } = latest;
+      found.push({ merchant, category, cadence, amountPaise, count, lastDate, nextDate });
     }
   }
   return found.sort((a, b) => b.amountPaise - a.amountPaise);
+}
+
+const investedIn = (merchants: Merchants, t: StoredTxn) => (named(merchants, t) ? merchants[t.id] : 'Investment');
+
+/** Investments of the same amount on a schedule, still running at `asOf`; the largest per month first.
+ *  Two equal plans at one merchant are two entries. */
+export function investmentPlans(txns: Txns, merchants: Merchants, asOf: string): Plan[] {
+  const payments = txns.filter((t) => flowOf(t) === 'invested');
+  return [...group(payments, (t) => `${t.amountPaise}|${investedIn(merchants, t)}`).values()]
+    .flatMap((ts) => schedules(ts, true)
+      // Stopped: the next one is overdue by a whole period, so more than one was missed.
+      .filter((s) => dayNumber(asOf) - dayNumber(s.nextDate) <= s.days + 3)
+      .map(({ cadence, amountPaise, count, lastDate, nextDate, perYear }) => ({
+        merchant: investedIn(merchants, ts[0]), cadence, amountPaise, count, lastDate, nextDate,
+        perMonthPaise: Math.round((amountPaise * perYear) / 12),
+      })))
+    .sort((a, b) => b.perMonthPaise - a.perMonthPaise);
+}
+
+/** All time unless `month` is given. `count` is the number of debits; `share` is 0..1 of everything invested. */
+export function investmentsByMerchant(txns: Txns, merchants: Merchants, month = ''): { merchant: string; category?: never; invested: number; returned: number; count: number; share: number }[] {
+  const investments = inMonth(txns, month).filter((t) => t.category === 'Investments');
+  const all = totals(investments).out;
+  return [...group(investments, (t) => investedIn(merchants, t))]
+    .map(([merchant, ts]) => {
+      const { in: returned, out: invested } = totals(ts);
+      return { merchant, invested, returned, count: ts.filter((t) => t.direction === 'debit').length, share: all ? invested / all : 0 };
+    })
+    .sort((a, b) => b.invested - a.invested || b.returned - a.returned);
 }
 
 /** Categories at least 50% and ₹500 above their average over the prior 3 months, biggest increase first.

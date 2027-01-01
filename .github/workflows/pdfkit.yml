@@ -1,0 +1,19 @@
+# Run by hand: Actions > PDFKit words > Run workflow. Shows what Apple's PDFKit reads from the invented statements in tests/fixtures,
+# which the tests on a PC cannot: they use pdf.js. macOS minutes count 10x on GitHub Free, so this does nothing else.
+name: PDFKit words
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  words:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: |
+          swiftc -parse-as-library modules/pdf-text/ios/PdfWords.swift scripts/pdfkit-words.swift -o pdfkit-words
+          mkdir out && cd out && ../pdfkit-words ../tests/fixtures/*.pdf
+      - uses: actions/upload-artifact@v7
+        with: { name: pdfkit-words, path: out/*.words.json, retention-days: 3, if-no-files-found: error }

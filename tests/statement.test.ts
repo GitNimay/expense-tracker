@@ -31,7 +31,8 @@ test('HDFC: every row on every page, reconciled, with period, bank and last four
   const s = ok(parsePdf(words, {}));
   assert.ok(new Set(words.map((w) => w.page)).size > 1);
   assert.deepEqual(rows(s), expected('hdfc'));
-  const { txns, ...rest } = s;
+  const { txns, check, ...rest } = s;
+  assert.deepEqual(check, { openingPaise: 1234567, closingPaise: 5902519, differencePaise: 0, issues: [] });
   assert.deepEqual(rest, { bank: 'HDFC', last4: '1234', periodStart: '2024-04-01', periodEnd: '2024-04-30', reconciled: true });
   // What gets uploaded satisfies the contract.
   ImportRequest.parse({
@@ -96,6 +97,117 @@ test('anything that does not add up is not reconciled', async () => {
   assert.equal(ok(parsePdf(moved, {})).reconciled, false);
 });
 
+test('layouts of genuine HDFC statements: headings only on page 1, an OD limit above every page, a last page with only a summary', async () => {
+  const long = await pdf('hdfc-long.pdf');
+  assert.deepEqual(rows(long), expected('hdfc-long'));
+  assert.ok(long.txns.length > 200);
+  assert.deepEqual([long.reconciled, long.check.issues, long.last4, long.periodStart, long.periodEnd], [true, [], '1234', '2026-04-01', '2026-07-01']);
+  for (const t of long.txns) assert.doesNotMatch(t.merchant, /sample street|nagar|maharashtra/i);
+  const combined = await pdf('hdfc-combined.pdf');
+  assert.deepEqual(rows(combined), expected('hdfc'));
+  assert.deepEqual([combined.bank, combined.last4, combined.check], ['HDFC', '1234', { openingPaise: 1234567, closingPaise: 5902519, differencePaise: 0, issues: [] }]);
+});
+
+const isMoney = (w: PdfWord) => /^[\d,]+\.\d\d$/.test(w.text);
+const sameLine = (a: PdfWord | undefined, b: PdfWord) => a !== undefined && a.page === b.page && Math.abs(a.y - b.y) < 2;
+/** Joins neighbours on a line that are less than `gap` apart, as PDFKit may. */
+const glue = (all: PdfWord[], gap: number, when = (_a: PdfWord, _b: PdfWord) => true) => all.reduce<PdfWord[]>((out, w) => {
+  const last = out.at(-1);
+  if (sameLine(last, w) && w.x > last!.x && w.x - last!.x - last!.w < gap && when(last!, w)) out[out.length - 1] = { ...last!, text: last!.text + w.text, w: w.x + w.w - last!.x };
+  else out.push(w);
+  return out;
+}, []);
+const summaryAt = (all: PdfWord[]) => all.find((w) => w.text === 'SUMMARY')!;
+const withoutSummary = (all: PdfWord[]) => all.filter((w) => w.page !== summaryAt(all).page || w.y < summaryAt(all).y - 1);
+
+test('words as PDFKit may cut them: the same rows, and still reconciled', async () => {
+  for (const name of ['hdfc.pdf', 'hdfc-long.pdf', 'hdfc-combined.pdf']) {
+    const all = (await wordsOf(name)).sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
+    const summary = summaryAt(all);
+    const inSummary = (w: PdfWord) => w.page === summary.page && w.y >= summary.y - 1;
+    const cut = (after: number, c: string) => all.flatMap((w) => {
+      const at = w.text.indexOf(c) + after;
+      if (!isMoney(w) || !w.text.includes(c)) return [w];
+      const left = (w.w * at) / w.text.length;
+      return [{ ...w, text: w.text.slice(0, at), w: left }, { ...w, text: w.text.slice(at), x: w.x + left, w: w.w - left }];
+    });
+    const withdrawals = all.find((w) => /^Withdrawals?$/.test(w.text))!;
+    const shapes: Record<string, PdfWord[]> = {
+      'line-height boxes': all.map((w, i) => ({ ...w, y: w.y - w.h * (i % 4) * 0.06, h: w.h * (1 + (i % 4) * 0.1) })),
+      'cells at different heights': all.map((w, i) => ({ ...w, y: w.y + (i % 4) - 1.5 })),
+      'any order': [...all].sort((a, b) => a.text.localeCompare(b.text)),
+      'bold printed twice': all.flatMap((w) => [w, { ...w, x: w.x + 0.3 }]),
+      'date glued to narration': glue(all, 8, (a, b) => /^\d\d\/\d\d\/\d+$/.test(a.text) && /^[A-Z]/.test(b.text)),
+      'amount glued to balance': glue(all, 200, (a, b) => isMoney(a) && isMoney(b)),
+      'spaces lost in the summary': glue(all, 4, (_, b) => inSummary(b)),
+      'counts glued': glue(all, 150, (a, b) => inSummary(a) && /^\d+$/.test(a.text + b.text)),
+      'split after a comma': cut(1, ','),
+      'split at the point': cut(0, '.'),
+      'summary values on several lines': all.map((w) => (inSummary(w) && /^[\d,.]+$/.test(w.text) ? { ...w, y: w.y + (w.x % 3) * 4 } : w)),
+      'summary labels on several lines': all.map((w) => (inSummary(w) && /^(?:Opening|Closing|Debits|Credits|Bal|Balance)$/.test(w.text) ? { ...w, y: w.y - (w.x % 3) * 3 } : w)),
+      'no summary heading': all.filter((w) => !(inSummary(w) && /^(?:STATEMENT|SUMMARY|:-)$/.test(w.text))),
+      'no summary': withoutSummary(all),
+      'small withdrawals nearer to the next heading': all.map((w) => (isMoney(w) && !inSummary(w) && w.x + w.w > withdrawals.x + 20 && w.x + w.w < withdrawals.x + 75 ? { ...w, x: w.x + 18 } : w)),
+    };
+    for (const [shape, changed] of Object.entries(shapes)) {
+      const s = ok(parsePdf(changed, {}));
+      assert.deepEqual(rows(s), expected(name === 'hdfc-long.pdf' ? 'hdfc-long' : 'hdfc'), `${name}: ${shape}`);
+      assert.deepEqual([s.reconciled, s.check.issues], [true, []], `${name}: ${shape}`);
+    }
+  }
+});
+
+test('any single row lost, doubled, changed or turned round is noticed, and the reason says where', () => {
+  const plain = withoutSummary(words);
+  const dates = words.filter((w) => /^\d\d\/04\/24$/.test(w.text) && w.x < 60);
+  assert.equal(dates.length, 67);
+  const check = (all: PdfWord[]) => {
+    const s = ok(parsePdf(all, {}));
+    assert.equal(s.reconciled, !s.check.issues.length);
+    return s.check;
+  };
+  dates.forEach((date, i) => {
+    const row = words.filter((w) => sameLine(date, w));
+    const [amount, balance] = row.filter(isMoney);
+    const swap = (from: PdfWord, to: Partial<PdfWord>) => (w: PdfWord) => (w === from ? { ...w, ...to } : w);
+    const changes: Record<string, (w: PdfWord) => PdfWord | PdfWord[]> = {
+      lost: (w) => (row.includes(w) ? [] : w),
+      'date lost': (w) => (w === date ? [] : w),
+      'amount lost': (w) => (w === amount ? [] : w),
+      'one paisa more': swap(amount, { text: amount.text.replace(/\d$/, (d) => String((Number(d) + 1) % 10)) }),
+      'digit more': swap(amount, { text: `1${amount.text}` }),
+      'other column': swap(amount, { x: amount.x + (amount.x + amount.w > 500 ? -68 : 68) }),
+      'balance changed': swap(balance, { text: `1${balance.text}` }),
+      doubled: (w) => (row.includes(w) ? [w, { ...w, y: w.y + 5 }] : w),
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      assert.ok(check(words.flatMap(change)).issues.length, `${name}, row ${i}`);
+      // Without a summary the ends are not proven: nothing printed contradicts a first or last row.
+      if (i > 0 && i < 66) assert.ok(check(plain.flatMap(change)).issues.length, `${name}, row ${i}, no summary`);
+    }
+  });
+
+  const row = words.filter((w) => sameLine(dates[9], w));
+  const next = '2024-04-08';
+  assert.deepEqual(check(plain.filter((w) => !row.includes(w))).issues, [{ kind: 'gap', amountPaise: 500000, date: next }]);
+  assert.deepEqual(check(plain.filter((w) => w !== dates[9])).issues, [{ kind: 'unread', amountPaise: 500000, date: next }]);
+  assert.deepEqual(check(words.map((w) => (w.text === '63' ? { ...w, text: '62' } : w))).issues, [{ kind: 'totals', amountPaise: null, date: null }]);
+  assert.deepEqual(check(words.filter((w) => !row.includes(w))).differencePaise, -500000);
+  const noBalances = check(plain.filter((w) => !(isMoney(w) && w.x + w.w > 600)));
+  assert.deepEqual(noBalances, { openingPaise: null, closingPaise: null, differencePaise: null, issues: [{ kind: 'no-balance', amountPaise: null, date: null }] });
+  const many = check(plain.filter((w, i) => !(isMoney(w) && w.x + w.w < 540 && i % 2)));
+  assert.ok(many.issues.length <= 20);
+});
+
+test('two lost rows that cancel out leave the balances intact, but not the printed totals', async () => {
+  const all = await wordsOf('hdfc-long.pdf');
+  const pair = all.filter((w) => w.text === '500.00' && w.x > 400).slice(0, 2);
+  const lost = all.filter((w) => !pair.some((p) => sameLine(p, w)));
+  const s = ok(parsePdf(lost, {}));
+  assert.equal(s.txns.length, 238);
+  assert.deepEqual(s.check.issues.map((i) => i.kind), ['totals', 'totals']);
+});
+
 test('ICICI PDF: newest first, two-line headings, narration centred on its date', async () => {
   const s = await pdf('icici.pdf');
   assert.deepEqual(rows(s), expected('icici'));
@@ -111,6 +223,7 @@ test('HDFC credit card, old and new look; refused when its totals do not match',
     const s = await pdf(name);
     assert.deepEqual(rows(s), expected('hdfc-card'));
     assert.deepEqual([s.bank, s.last4, s.reconciled], ['HDFC', '4321', true]);
+    assert.deepEqual(s.check, { openingPaise: -1500050, closingPaise: -1261400, differencePaise: 0, issues: [] });
     assert.deepEqual(s.txns.map((t) => [t.merchant, t.category]).slice(0, 4),
       [['Swiggy', 'Food'], ['Air India', 'Travel'], ['Credit card payment', 'Transfers'], ['Amazon', 'Shopping']]);
     const short = (await wordsOf(name)).filter((w) => w.text !== '645.00');
@@ -134,6 +247,10 @@ test('CSV: HDFC padding and unquoted commas; ICICI quotes, BOM, CRLF, preamble a
   assert.equal(ok(parseCsv(lines.filter((_, i) => i !== 20).join('\n'), {})).reconciled, false, 'row removed');
   assert.equal(ok(parseCsv(lines.map((l, i) => (i === 20 ? l.replace(/\d\d\/04\/24/, 'soon') : l)).join('\n'), {})).reconciled, false, 'bad date');
   assert.equal(ok(parseCsv(lines.map((l, i) => (i === 20 ? l.replace(/,\s*(\d+\.\d\d) ,/, ',12x ,') : l)).join('\n'), {})).reconciled, false, 'bad amount');
+  // A cell that can't be read: the next balance proves it, except in the last row.
+  const unread = (at: number) => ok(parseCsv(lines.map((l, i) => (i === at ? l.replace(/[\d.]+ $/, '#9 ') : l)).join('\n'), {})).check.issues;
+  assert.deepEqual(unread(20), []);
+  assert.deepEqual(unread(lines.length - 2), [{ kind: 'no-balance', amountPaise: null, date: null }]);
   assert.equal(parseCsv('hello,world\n1,2', {}).status, 'unsupported');
   assert.equal(parseCsv('', {}).status, 'unsupported');
 });

@@ -8,7 +8,7 @@ export const CATEGORIES = [
 ] as const;
 export const BANKS = ['HDFC', 'ICICI', 'SBI', 'Axis', 'Kotak', 'Other'] as const;
 
-/** Money moving between your own pockets. Never counted as spending. */
+/** Money received, set aside or moved. Never counted as spending; flowOf() in analytics.ts says which. */
 export const NON_SPENDING: readonly Category[] = ['Transfers', 'Investments', 'Income'];
 
 const isoDate = z.iso.date();

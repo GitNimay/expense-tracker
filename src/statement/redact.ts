@@ -2,7 +2,7 @@
 // label, or the letters-only name of something that calls itself a business.
 // ponytail: card purchases keep the shop's printed name unchecked, so a sole trader's own name can show. It stays on
 // the phone; require isBusiness(text) there if that ever matters more than knowing where you paid.
-import { GENERIC, isBusiness, knownMerchant } from './categorize.ts';
+import { AUTOMATIC, GATEWAYS, GENERIC, isBusiness, kindOf, knownMerchant, saysFund } from './categorize.ts';
 import type { ParsedTxn } from './types.ts';
 
 const normal = (s: string) => s.normalize('NFKC').replace(/\p{Cf}/gu, '');
@@ -34,7 +34,7 @@ function display(text: string): string | null {
   return name.replace(/[^\p{L}]/gu, '').length >= 3 ? name : null;
 }
 
-const CARD_BILL = /\bcredit ?card|\bcc ?(?:pay\w*|bill\w*)|\bautopay\b|\bbillpay dr-hdfc\w{2}\b|^cc [x\d]/i;
+const CARD_BILL = /\bcredit ?card|\bcc ?(?:pay\w*|bill\w*)|\bautopay\b|\bbillpay dr-hdfc(?!mf)\w{2}\b|^cc [x\d]/i;
 const SELF = /(?:^|[-/ ])(?:self|own ?(?:a\/?c|acc(?:ount)?|acct))(?: ?(?:transfer|trf|tfr|a\/?c|account))?\s*(?:$|[-/])/i;
 
 function identify(raw: string, direction: ParsedTxn['direction'], holder: string, cardStatement: boolean): string {
@@ -53,8 +53,17 @@ function identify(raw: string, direction: ParsedTxn['direction'], holder: string
     if (SELF.test(text) || isHolder(payee)) return 'Own account transfer';
     if (CARD_BILL.test(payee)) return 'Credit card payment';
     const known = knownMerchant(payee, true) ?? knownMerchant(handle.split('@')[0], true);
+    const gateway = known !== null && GATEWAYS.includes(known);
+    if (known && !gateway) return known;
+    const business = !/^(?:mr|mrs|miss|smt|kum|kumari)\b/i.test(payee) && isBusiness(payee);
+    // An app writes the note on these. On a payment to a person the sender does, so there it proves nothing.
+    if (!credit && (gateway || AUTOMATIC.test(text) || (business && !kindOf(payee)))) {
+      const fund = knownMerchant(text, true, 'Investments');
+      if (fund) return fund;
+    }
+    if (!credit && !business && saysFund(text, gateway || undefined)) return 'Mutual fund';
     if (known) return known;
-    if (!/^(?:mr|mrs|miss|smt|kum|kumari)\b/i.test(payee) && isBusiness(payee)) return display(payee) ?? person;
+    if (business) return display(payee) ?? person;
     return credit && /\b(?:salary|payroll)\b/i.test(text) ? 'Salary' : person;
   };
 
@@ -84,14 +93,18 @@ function identify(raw: string, direction: ParsedTxn['direction'], holder: string
     if (CARD_BILL.test(text)) return 'Credit card payment';
   }
   const known = knownMerchant(text);
-  if (known) return known;
+  if (known) return !credit && GATEWAYS.includes(known) && saysFund(text) ? 'Mutual fund' : known;
   if (cardStatement || /\b(?:pos|pcd|vps|vsi|vin|ips|ecom|dc si|debit card|sbipo?[sg])\b/i.test(head)) {
     if (/\b(?:charges?|chrgs?|fees?|markup|gst|igst|cgst)\b/i.test(text)) return 'Bank charges';
     return (!isHolder(text) && display(text)) || 'Card purchase';
   }
   if (credit && /\b(?:salary|payroll)\b/i.test(text)) return 'Salary';
   if (credit && /\bdiv(?:idend)?\b/i.test(text)) return 'Dividend';
-  if (/\b(?:n?ach|ecs|bil|billpay)\b/i.test(head)) return (!isHolder(text) && display(text.split(/[-/]/).find((part) => isBusiness(part)) ?? '')) || (credit ? 'Bank credit' : 'Automatic payment');
+  const byBank = /\b(?:n?ach|ecs|bil|billpay)\b/i.test(head);
+  const company = byBank && !isHolder(text) && display(text.split(/[-/]/).find((part) => isBusiness(part)) ?? '');
+  if (company) return company;
+  if (!credit && saysFund(text)) return 'Mutual fund';
+  if (byBank) return credit ? 'Bank credit' : 'Automatic payment';
   if (SELF.test(text)) return 'Own account transfer';
   if (credit && /\bprin(?:cipal)?\b|redeem/i.test(text)) return 'Fixed deposit'; // the money itself, not only its interest
   if (/\b(?:fd|rd|fixed deposit|recurring deposit|sweep)\b/i.test(text) && !/\bint(?:erest)?\b/i.test(text)) return 'Fixed deposit';
@@ -115,6 +128,6 @@ export function merchantFrom(narration: string, direction: ParsedTxn['direction'
   // ponytail: an unusual name broken inside a word keeps the gap ("Acme Widge Ts"); banks do not print a hyphen.
   const spaced = text.replace(/([^\s\-/:*|]*)\n([^\s\-/:*|]*)/g, (_, a, b) => (/@/.test(a + b) ? '@' : /\d/.test(a + b) ? ' ' : a && b && isBusiness(a + b) ? a + b : `${a} ${b}`));
   const names = [spaced, text.replace(/\n/g, '')].map((t) => identify(t, direction, holder, cardStatement));
-  const name = names.find((n) => !GENERIC.includes(n)) ?? names[0];
+  const name = names.find((n) => !GENERIC.includes(n) && n !== 'Mutual fund') ?? names.find((n) => !GENERIC.includes(n)) ?? names[0];
   return hasSensitive(name) ? (direction === 'credit' ? 'Bank credit' : 'Bank payment') : name;
 }

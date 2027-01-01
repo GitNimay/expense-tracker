@@ -19,14 +19,7 @@ public class PdfTextModule: Module {
           return ["status": "wrong_password"]
         }
       }
-      var words: [[String: Any]] = []
-      for index in 0..<document.pageCount {
-        autoreleasepool {
-          if let page = document.page(at: index) {
-            words.append(contentsOf: Self.words(on: page, index: index))
-          }
-        }
-      }
+      let words = PdfWords.words(in: document)
       return words.isEmpty ? ["status": "unreadable"] : ["status": "ok", "words": words]
     }
 
@@ -53,45 +46,6 @@ public class PdfTextModule: Module {
       if let caches = files.urls(for: .cachesDirectory, in: .userDomainMask).first {
         try? files.removeItem(at: caches.appendingPathComponent("DocumentPicker"))
       }
-    }
-  }
-
-  private static func words(on page: PDFPage, index: Int) -> [[String: Any]] {
-    guard let text = page.string, let wordPattern = try? NSRegularExpression(pattern: "\\S+") else {
-      return []
-    }
-    let box = page.bounds(for: .cropBox)
-    let all = NSRange(location: 0, length: (text as NSString).length)
-
-    return wordPattern.matches(in: text, range: all).compactMap { match -> [String: Any]? in
-      // selection(for:) raises an exception for a range past the last character.
-      guard NSMaxRange(match.range) <= page.numberOfCharacters,
-        let selection = page.selection(for: match.range),
-        // Text and position both come from the selection, so they always belong together.
-        let word = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines), !word.isEmpty
-      else {
-        return nil
-      }
-      // characterBounds(at:) is known to be wrong on iOS 18; the selection's bounds are not.
-      let r = selection.bounds(for: page)
-      // Page space is unrotated with a bottom-left origin. Return what the reader sees, from the top left.
-      let sideways = page.rotation % 180 != 0
-      let x: CGFloat
-      let y: CGFloat
-      switch page.rotation {
-      case 90: (x, y) = (r.minY - box.minY, r.minX - box.minX)
-      case 180: (x, y) = (box.maxX - r.maxX, r.minY - box.minY)
-      case 270: (x, y) = (box.maxY - r.maxY, box.maxX - r.maxX)
-      default: (x, y) = (r.minX - box.minX, box.maxY - r.maxY)
-      }
-      return [
-        "text": word,
-        "page": index,
-        "x": Double(x),
-        "y": Double(y),
-        "w": Double(sideways ? r.height : r.width),
-        "h": Double(sideways ? r.width : r.height)
-      ]
     }
   }
 }

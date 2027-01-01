@@ -150,3 +150,51 @@ test('learned rules win, but never for names shared by unrelated payments', () =
   assert.equal(categorize('constructor', '', 'debit', {}), 'Other');
   for (const name of GENERIC) assert.equal(categorize(name, '', 'debit', { [name]: 'Rent' }), 'Other');
 });
+
+const named = (narration: string, direction: 'debit' | 'credit' = 'debit') => {
+  const merchant = merchantFrom(narration, direction);
+  return [merchant, categorize(merchant, narration.replace(/\n/g, ' '), direction, {})];
+};
+const upi = (payee: string, note = 'UPI', handle = 'x1@ybl') => `UPI-${payee}-${handle}-YESB0000001-412345678901-${note}`;
+
+test('investments, in the shapes HDFC prints', () => {
+  for (const [narration, merchant] of [
+    ['ACH D- INDIAN CLEARING CORP-0000000000AB', 'Indian Clearing Corp'], ['ACH D- NSE CLEARING LIMITED-123456', 'Indian Clearing Corp'],
+    ['ACH D- TP ACH ICCL-123456', 'Indian Clearing Corp'], ['ACH D- BSE LIMITED-123456', 'Mutual fund'], ['ACH D- MF UTILITIES INDIA-123456', 'Mutual fund'],
+    ['ACH D- CMPF-123456', 'Mutual fund'], ['ACH D- NSEMF-123456', 'Mutual fund'], ['ACH D- CAMSPAY-123456', 'CAMS'], ['ACH D- KFIN TECHNOLOGIES-123456', 'KFintech'],
+    ['ACH D- TP ACH ABSLAMC-123456', 'Aditya Birla Sun Life'], ['ACH D- ADITYA BIRLA SUN LI\nFE MUTUAL FUND-123456', 'Aditya Birla Sun Life'],
+    ['ACH D- BSL MF-123456', 'Aditya Birla Sun Life'], ['ACH D- BIRLA SUN LIFE-123456', 'Aditya Birla Sun Life'], [upi('ADITYA BIRLA SUN LIFE AMC LTD'), 'Aditya Birla Sun Life'],
+    ['ACH D- SBIMF-123456', 'SBI Mutual Fund'], ['ACH D- HDFC MUTUAL FUND-123456', 'HDFC Mutual Fund'], ['IB BILLPAY DR-HDFCMF-123456', 'HDFC Mutual Fund'],
+    ['ACH D- ICICI PRUDENTIAL MUTU-123456', 'ICICI Prudential Mutual Fund'], ['ACH D- NIPPON LIFE INDIA ASSET MANAGEMENT-1', 'Nippon India Mutual Fund'],
+    ['ACH D- KOTAK MAHINDRA MF-123456', 'Kotak Mutual Fund'], ['ACH D- PPFAS MUTUAL FUND-123456', 'Parag Parikh Mutual Fund'], ['ACH D- LIC MF-123456', 'LIC Mutual Fund'],
+    [upi('ZERODHA BROKING LTD', 'MANDATEEXECUTE', 'ZERODHA@HDFCBANK'), 'Zerodha'], ['NEFT DR-HDFC0000001-ZERODHA BROKING LTD-NETBANK, MUM-HDFCN520-ZERODHA', 'Zerodha'],
+    [upi('ETMONEY', 'SIP'), 'ET Money'], [upi('TEST VENTURES LTD', 'ETMONEY'), 'ET Money'], [upi('RAZORPAY', 'GROWW SIP'), 'Groww'],
+    [upi('RAZORPAY', 'SIP'), 'Mutual fund'], [upi('BILLDESK MF'), 'Mutual fund'], ['ACH D- BILLDESK-SIP 123456', 'Mutual fund'],
+    [upi('NEXTBILLION TECHNOLOGY PRIVATE LIMITED'), 'Groww'], [upi('RAISE SECURITIES PRIVATE LIMITED'), 'Dhan'], [upi('DHAN'), 'Dhan'], [upi('JAR'), 'Jar'],
+    [upi('FYERS SECURITIES'), 'Fyers'], [upi('PAYTM MONEY'), 'Paytm Money'], [upi('SAFEGOLD'), 'Digital gold'], [upi('JUPITER GOLD'), 'Digital gold'],
+    // Unknown names, where the words say it.
+    [upi('BLUE HORIZON', 'SIP MANDATEEXECUTE'), 'Mutual fund'], ['ACH D- BLUE HORIZON SIP-123456', 'Mutual fund'], ['EMANDATE BLUE HORIZON MF 123456', 'Mutual fund'],
+    ['ACH D- TEST HOUSE LTD-SIP-123456', 'Test House'], [upi('TEST VENTURES LLP', 'UPI', 'test.brk@validhdfc'), 'Test Ventures'],
+  ]) assert.deepEqual(named(narration), [merchant, 'Investments'], narration);
+  assert.deepEqual(named('NEFT CR-HDFC0000001-ZERODHA BROKING LTD-ASHA EXAMPLE-412345', 'credit'), ['Zerodha', 'Investments']);
+});
+
+test('the same groups sell insurance, loans and shirts', () => {
+  for (const [narration, category] of [
+    ['ACH D- ADITYA BIRLA SUN LIFE INSURANCE-123456', 'Insurance'], ['ACH D- ABSLI-123456', 'Insurance'], ['ACH D- ADITYA BIRLA HEALTH INSU-123456', 'Insurance'],
+    ['ACH D- ADITYA BIRLA SUN LIFE IN\nSURANCE-123456', 'Insurance'], ['ACH D- ADITYA BIRLA CAPITAL LTD-123456', 'Bills'], ['ACH D- ADITYA BIRLA FINANCE LTD-123456', 'Bills'], ['ACH D- ADITYA BIRLA HOUSING FIN-123456', 'Bills'],
+    [upi('ADITYA BIRLA FASHION AND RETAIL LTD'), 'Shopping'], ['ACH D- ADITYA BIRLA CAPITAL-SIP 123456', 'Investments'],
+    ['ACH D- SBI LIFE-123456', 'Insurance'], ['ACH D- HDFC LIFE-SIP-123456', 'Insurance'], ['ACH D- ICICI PRUDENTIAL LIFE-123456', 'Insurance'], ['ACH D- LIC OF INDIA-123456', 'Insurance'],
+    ['ACH D- HDFC BANK LTD-123456', 'Other'], ['ACH D- KOTAK MAHINDRA BANK-123456', 'Other'], ['ACH D- IDFC FIRST BANK-123456', 'Other'],
+    ['ACH D- MOTILAL OSWAL HOME FINANCE-123456', 'Bills'], ['ACH D- BAJAJ FINANCE LTD-123456', 'Bills'], ['ACH D- TEST MF LOAN EMI-123456', 'Other'],
+    ['ACH D- SIP RETURN CHARGES-123456', 'Other'], ['POS 400000XXXXXX1234 CAMSCANNER', 'Other'], ['POS 400000XXXXXX1234 SIP N BITE CAFE', 'Food'],
+  ]) assert.equal(named(narration)[1], category, narration);
+});
+
+test('nothing is an investment unless the words say so', () => {
+  for (const n of [
+    upi('RAVI TESTWALA', 'SIP', 'ravi@okaxis'), upi('RAVI TESTWALA', 'ZERODHA', 'ravi@okaxis'), upi('RAVI TESTWALA', 'MUTUAL FUND', 'ravi@okaxis'), upi('RAVI TESTWALA', 'MANDATEEXECUTE', 'ravi@okaxis'),
+    upi('DHAN SINGH'), upi('PARAG PARIKH'), upi('SUNDARAM K'), upi('BIRLA TESTWALA'), upi('NAVI SINGH'),
+  ]) assert.deepEqual(named(n), ['Transfer to person', 'Other'], n);
+  assert.deepEqual(named('ACH D- BLUE HORIZON-123456'), ['Automatic payment', 'Other']);
+});

@@ -122,6 +122,17 @@ test('re-import adds nothing, lists the statement once, and keeps a corrected ca
   assert.equal(data.txns.find((t) => t.id === id)?.category, 'Groceries');
 });
 
+test('importing again fills in only what was Other, updates reconciled and adds no rows', async () => {
+  const [a, b, c, d] = [1, 2, 3, 4].map((day) => txn(day, { category: 'Other' }));
+  await importOk(request([a, b, { ...c, category: 'Food' }, d], { reconciled: false }));
+  await send('PATCH', '/transactions', { id: txnId(account.id, b), category: 'Rent' });
+  const again = [a, b, c, d].map((t) => ({ ...t, category: 'Investments' as const }));
+  assert.deepEqual(await importOk(request([...again.slice(0, 3), d])), { importId: '', inserted: 0, duplicates: 4 });
+  const data = await snapshot();
+  assert.deepEqual(data.txns.map((t) => t.category), ['Other', 'Food', 'Rent', 'Investments']); // newest first
+  assert.deepEqual(data.imports.map((i) => [i.reconciled, i.txnCount]), [[true, 4]]);
+});
+
 test('overlapping statements add only the new rows, and identical payments stay separate by seq', async () => {
   await importOk(request([txn(1), txn(2)]));
   const { inserted, duplicates } = await importOk(request([txn(2), txn(2, { seq: 1 }), txn(3)]));

@@ -65,7 +65,8 @@ async function load(db: D1Database): Promise<Snapshot> {
 
 /**
  * All or nothing: a D1 batch is one transaction (and one query against the plan's limit).
- * Rows already stored are left alone, including their category, but are linked to this import too.
+ * Rows already stored are left alone but are linked to this import too. Only a category of 'Other' is replaced, so
+ * importing an old file again picks up merchants the app has since learned to recognise.
  * An earlier import with the same period and exactly the same rows is replaced, so re-importing a file adds no second
  * entry. With no new rows `importId` is '': the phone must not offer to undo what this request did not add.
  */
@@ -81,7 +82,8 @@ async function importTxns(db: D1Database, r: ImportRequest): Promise<ImportResul
     db.prepare(`INSERT INTO transactions (id, account_id, date, amount_paise, direction, category, seq)
       SELECT value ->> 'id', ?1, value ->> 'date', value ->> 'amountPaise', value ->> 'direction',
         value ->> 'category', value ->> 'seq' FROM json_each(?2) WHERE true
-      ON CONFLICT (id) DO NOTHING`).bind(r.account.id, rows),
+      ON CONFLICT (id) DO UPDATE SET category = excluded.category
+        WHERE category = 'Other' AND excluded.category <> 'Other'`).bind(r.account.id, rows),
     db.prepare(`INSERT INTO import_rows (import_id, txn_id) SELECT ?1, value ->> 'id' FROM json_each(?2) WHERE true
       ON CONFLICT DO NOTHING`).bind(importId, rows),
     db.prepare(`DELETE FROM imports WHERE id <> ?1 AND account_id = ?2 AND period_start = ?3 AND period_end = ?4

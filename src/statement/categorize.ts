@@ -4,16 +4,44 @@ import type { MerchantRules, ParsedTxn } from './types.ts';
 
 const word = (pattern: string) => new RegExp(`\\b(?:${pattern})\\b`, 'i');
 
+/** Fund houses share their name with a bank, an insurer or a person, so a word for the fund itself has to follow. */
+const fund = (name: string, brand: string): [string, string] =>
+  [`${name} Mutual Fund`, `(?:${brand}) ?(?:mutu\\w*|mf\\w*|amc(?! ?ch)\\w*|asset?(?: ?m\\w*)?|funds? ?man\\w*)`];
+
 // First match wins, so specific names come before general ones ("tata power" before "tata ...").
 const TABLE: Partial<Record<Category, [name: string, pattern: string][]>>[] = [
+  {
+    // One group, many businesses: whatever is not one of these is its fund house, below.
+    Insurance: [['Aditya Birla Insurance', '(?:birla|ab) ?sun ?life ?i(?:n\\w*)?|absl ?(?:life ?)?ins\\w*|a?bsli\\w*|aditya ?birla ?(?:capital ?)?(?:health|ins)\\w*|abhicl']],
+    Bills: [['Aditya Birla Capital', 'aditya ?birla ?(?:fin|housing|home)\\w*|aditya ?birla ?capital(?!.*\\b(?:sip|mf|mutual|amc|sun ?life))|abh?fl']],
+    Shopping: [['Aditya Birla Fashion', 'aditya ?birla ?(?:fashion|retail|lifestyle)\\w*|abfrl']],
+  },
   {
     Groceries: [['Swiggy Instamart', 'swiggy ?instamart\\w*|instamart'], ['JioMart', 'jio ?mart']],
     Entertainment: [['Prime Video', 'amazon ?prime\\w*|prime ?video'], ['YouTube', '(?:google ?)?youtube\\w*'], ['Google Play', 'google ?play\\w*']],
     Transfers: [['CRED', 'cred(?: club)?|dreamplug\\w*'], ['Credit card payment', 'sbi ?cards?(?: and payment.*)?|credit ?cards?']],
     Investments: [
       ['HDFC Securities', 'hdfc ?sec(?:urities)?'], ['ICICI Direct', 'icici ?(?:direct|sec(?:urities)?)'], ['Kotak Securities', 'kotak ?sec(?:urities)?'],
-      ['Paytm Money', 'paytm ?money'], ['Mutual fund', '\\w*mutual ?funds?|mf ?utilit\\w*|bse ?star ?mf|bse(?: ?(?:ltd|limited))?'],
-      ['Indian Clearing Corp', 'indian ?clearing ?corp\\w*|iccl|nse ?clearing|nsccl'],
+      // Apps and brokers.
+      ['Zerodha', 'zerodha\\w*'], ['Groww', 'groww\\w*|nextbillion\\w*'], ['Upstox', 'upstox\\w*|rksv\\w*'], ['Angel One', 'angel ?(?:one|broking)'], ['Kuvera', 'kuvera'],
+      ['INDmoney', 'ind ?(?:money|stocks|wealth)|finzoom'], ['smallcase', 'smallcase'], ['ET Money', 'et ?money\\w*|moneygoals\\w*'], ['Paytm Money', 'paytm ?money'], ['5paisa', '5 ?paisa'],
+      ['Dhan', '^dhan$|dhan ?(?:hq|brk|stocks?)|raise ?securities|moneylicious\\w*'], ['Fyers', 'fyers\\w*'], ['Sharekhan', 'sharekhan\\w*'], ['Shoonya', 'shoonya|finvasia\\w*'],
+      ['Scripbox', 'scripbox\\w*'], ['FundsIndia', 'funds ?india'], ['Axis Direct', 'axis ?(?:direct|sec(?:urities)?)'], ['Wint Wealth', 'wint ?wealth'], ['Stable Money', 'stable ?money'],
+      ['Jar', '^jar$|jar ?(?:app|gold)|change ?jar\\w*'], ['Digital gold', '(?:digital|safe|jupiter|paytm|phone ?pe|g(?:oogle ?)?pay) ?gold|augmont\\w*|mmtc\\W?pamp|gullak'],
+      ['NPS', 'nps|national ?pension\\w*'], ['PPF', 'ppf|public ?provident'],
+      // Fund houses.
+      ['Aditya Birla Sun Life', '(?:birla|ab) ?sun ?life\\w*|absl\\w*|bsl ?mf\\w*|birla ?(?:sl ?)?(?:mf|mutual|amc)\\w*|aditya ?birla ?capital'],
+      fund('SBI', 'sbi'), fund('HDFC', 'hdfc'), fund('ICICI Prudential', 'icici ?pru(?:dential)?|i ?pru'), fund('Axis', 'axis'), fund('Kotak', 'kotak(?: ?mahindra)?'),
+      fund('UTI', 'uti'), fund('Quant', 'quant'), fund('DSP', 'dsp(?: ?black ?rock)?'), fund('Tata', 'tata'), fund('Bandhan', 'bandhan|idfc(?: ?first)?'), fund('Edelweiss', 'edelweiss'),
+      fund('LIC', 'lic'), fund('Sundaram', 'sundaram'), fund('HSBC', 'hsbc'), fund('Navi', 'navi'), fund('Union', 'union'), fund('Bajaj Finserv', 'bajaj(?: ?finserv)?'),
+      fund('Baroda BNP Paribas', 'baroda(?: ?bnp(?: ?paribas)?)?'), fund('Nippon India', '(?:reliance ?)?nippon(?: ?life)?(?: ?india)?|reliance'), ['Nippon India Mutual Fund', 'nippon ?india'],
+      fund('Parag Parikh', 'parag ?parikh'), ['Parag Parikh Mutual Fund', 'ppfas\\w*|parag ?parikh ?(?:flexi|fin)\\w*'], ['Mirae Asset', 'mirae\\w*(?: ?asset)?'], ['Canara Robeco', 'canara ?robeco\\w*'],
+      ['Motilal Oswal', 'motilal ?oswal(?! ?home)\\w*'], ['Franklin Templeton', 'franklin ?templeton\\w*'], ['Invesco', 'invesco\\w*'], ['PGIM India', 'pgim\\w*(?: ?india)?'],
+      ['Mahindra Manulife', 'mahindra ?manulife'], ['Jio BlackRock', 'jio ?black ?rock\\w*'],
+      // Registrars, exchanges and clearing houses that collect SIPs for every fund house.
+      ['CAMS', 'cams(?: ?(?:online|pay|india)\\w*)?'], ['KFintech', 'k ?fin ?tech\\w*|karvy\\w*'],
+      ['Indian Clearing Corp', 'indian ?clearing ?corp\\w*|iccl\\w*|nse ?clearing|nsccl\\w*'],
+      ['Mutual fund', '\\w*mutual ?funds?|mf ?u(?:tilit\\w*)?|mf ?central|cmpf|nse ?n?mf\\w*|bse ?star\\w*(?: ?mf)?|bse(?: ?(?:ltd|limited))?|(?:bill ?desk|razor ?pay|rzp|pay ?u|cash ?free) ?mf\\w*'],
     ],
     Insurance: [
       ['HDFC Life', 'hdfc ?life'], ['HDFC ERGO', 'hdfc ?ergo'], ['ICICI Prudential', 'icici ?pru(?:dential)?'], ['ICICI Lombard', 'icici ?lombard'],
@@ -87,11 +115,6 @@ const TABLE: Partial<Record<Category, [name: string, pattern: string][]>>[] = [
       ['LIC', 'lic(?: ?(?:of ?india|premium))?|life ?insurance ?corp\\w*'], ['Star Health', 'star ?health\\w*'], ['Niva Bupa', 'niva ?bupa'], ['ACKO', 'acko\\w*'],
       ['Digit Insurance', 'go ?digit|digit ?insurance'], ['Policybazaar', 'policy ?bazaar'], ['Care Health', 'care ?health'],
     ],
-    Investments: [
-      ['Zerodha', 'zerodha\\w*'], ['Groww', 'groww\\w*|nextbillion\\w*'], ['Upstox', 'upstox\\w*|rksv\\w*'], ['Angel One', 'angel ?(?:one|broking)'], ['Kuvera', 'kuvera'],
-      ['INDmoney', 'ind ?money|finzoom'], ['smallcase', 'smallcase'], ['ET Money', 'et ?money'], ['CAMS', 'cams ?online|cams'], ['KFintech', 'k ?fin ?tech\\w*|karvy\\w*'],
-      ['NPS', 'nps|national ?pension\\w*'], ['PPF', 'ppf|public ?provident'], ['5paisa', '5 ?paisa'],
-    ],
     // Wallets and payment gateways say nothing about what was bought.
     Other: [['Paytm', 'paytm|one ?97\\w*'], ['PhonePe', 'phone ?pe'], ['Razorpay', 'razorpay\\w*'], ['MobiKwik', 'mobikwik'], ['Urban Company', 'urban ?(?:company|clap)']],
   },
@@ -100,13 +123,18 @@ const MERCHANTS = TABLE.flatMap((part) => Object.entries(part).flatMap(([categor
   list.map(([name, pattern]) => ({ name, match: word(pattern), category: category as Category }))));
 const BY_NAME = new Map(MERCHANTS.map((m) => [m.name, m.category]));
 
+// Most text names no merchant: one look says so, instead of one per merchant.
+const ANY = word(MERCHANTS.map((m) => m.match.source).join('|'));
+
 // Brands that are also people's names: a payee called "Zara Khan" is not a shop.
 const ALSO_NAMES = ['Zara', 'Tanishq', 'Ola', 'Kuvera', 'Fortis'];
 
-/** Canonical name of a well-known merchant found in the text. `payee`: the text may be a person's name or handle. */
-export const knownMerchant = (text: string, payee = false) => {
+/** Canonical name of a well-known merchant found in the text. `payee`: the text may hold a person's name or handle. */
+export const knownMerchant = (text: string, payee = false, only?: Category) => {
   const plain = text.replace(/[._]/g, ' ').trim();
+  if (!ANY.test(plain)) return null;
   return MERCHANTS.find((m) => {
+    if (only && m.category !== only) return false;
     const found = m.match.exec(plain)?.[0];
     return found && (!payee || !ALSO_NAMES.includes(m.name) || found.length === plain.length);
   })?.name ?? null;
@@ -129,8 +157,18 @@ const KEYWORDS: [Category, RegExp][] = ([
 
 const COMPANY = word('ltd|limited|pvt|private|llp|inc|corp|corporation|company|enterprises?|industries|technologies|solutions|services?|systems|agenc(?:y|ies)|trading|foundation|trust|society|motors|automobiles?|garage|salon|spa|parlou?r|laundry|logistics|couriers?|printers|studios?|cent(?:er|re)|corner|ventures|infotech|software|associates|bank');
 
+/** What a name itself says it sells. */
+export const kindOf = (text: string) => KEYWORDS.find(([, match]) => match.test(text))?.[0];
 /** True when the words themselves say this is a business and not a person. */
-export const isBusiness = (text: string) => COMPANY.test(text) || KEYWORDS.some(([, match]) => match.test(text));
+export const isBusiness = (text: string) => COMPANY.test(text) || Boolean(kindOf(text));
+
+/** They collect for others, so what was paid for is in the rest of the narration. */
+export const GATEWAYS = ['Paytm', 'PhonePe', 'Razorpay', 'MobiKwik', 'BillDesk'];
+export const AUTOMATIC = /\be?-?n?ach\b|\becs\b|mandate|\bautopay\b/i;
+/** The narration of an automatic debit calls it a fund instalment. "MF" is also microfinance, hence the loan words.
+ *  Only SEBI-registered brokers and funds are given "@valid..." UPI handles. */
+export const saysFund = (text: string, automatic = AUTOMATIC.test(text)) => /@valid[a-z]/i.test(text)
+  || (automatic && /\b(?:sip|mf|mutual ?funds?|elss)\b/i.test(text) && !/\b(?:loans?|emi|micro ?fin\w*|insurance|premium|charges?|chrgs?)\b/i.test(text));
 
 // Names redact.ts gives to things that are not a merchant.
 const LABELS: Record<string, Category> = {
@@ -153,5 +191,5 @@ export function categorize(merchant: string, narration: string, direction: Parse
   // An unexplained credit must neither look like income nor cancel out real spending, unless it says it is a refund.
   if (generic) return credit ? (/^\W*(?:rev|refund|rvsl|crv)/i.test(narration) ? 'Other' : 'Transfers') : /\brent\b/i.test(narration) ? 'Rent' : 'Other';
   if (credit && /\b(?:neft|rtgs|imps|n?ach)\b/i.test(narration.slice(0, 30))) return 'Income';
-  return KEYWORDS.find(([, match]) => match.test(merchant))?.[0] ?? 'Other';
+  return kindOf(merchant) ?? (!credit && saysFund(narration) ? 'Investments' : 'Other');
 }

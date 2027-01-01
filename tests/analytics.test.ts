@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addMonths, biggestExpenses, dailySpending, dataThrough, daysInMonth, formatINR, monthlyTrend, monthsPresent,
-  monthSummary, recurringPayments, topMerchants, unusualIncreases,
+  addMonths, biggestExpenses, cumulative, dailySpending, dataThrough, daysInMonth, flowOf, formatINR, investmentPlans,
+  investmentsByMerchant, monthlyTrend, monthsPresent, monthSummary, recurringPayments, topMerchants, totals, unusualIncreases,
 } from '../src/analytics.ts';
 import type { Category, ImportRecord, StoredTxn } from '../src/contract.ts';
 
@@ -24,7 +24,8 @@ test('spending nets refunds and ignores non-spending categories', () => {
     debit('2026-03-03', 9000, 'Transfers'), debit('2026-03-03', 5000, 'Investments'), credit('2026-03-03', 700, 'Transfers'),
     credit('2026-03-31', 50_000, 'Income'),
   ], '2026-03', DONE, ALL);
-  assert.deepEqual([s.spent, s.received], [100_000, 5_000_000]);
+  assert.deepEqual([s.spent, s.received, s.invested, s.moved, s.refunds], [100_000, 5_070_000, 500_000, 900_000, 25_000]);
+  assert.deepEqual(s.inBySource, [{ category: 'Income', amount: 5_000_000 }, { category: 'Transfers', amount: 70_000 }]);
   assert.deepEqual(s.byCategory, [{ category: 'Food', spent: 75_000, share: 0.75 }, { category: 'Bills', spent: 25_000, share: 0.25 }]);
   assert.equal(s.previous, null);
 });
@@ -64,12 +65,12 @@ test('data coverage follows statements, not the calendar', () => {
 });
 
 test('trend and daily series include empty periods', () => {
-  const txns = [debit('2025-11-02', 10), debit('2026-02-02', 30), credit('2026-02-03', 5), credit('2026-02-04', 99, 'Income')];
+  const txns = [debit('2025-11-02', 10), debit('2026-02-02', 30), credit('2026-02-03', 5), credit('2026-02-04', 99, 'Income'), debit('2026-02-05', 20, 'Investments')];
   assert.deepEqual(monthlyTrend(txns, '2026-02', 4, '2026-02-10', [span('2025-11-01', '2025-12-31'), span('2026-02-01', '2026-02-10')]), [
-    { month: '2025-11', spent: 1000, received: 0, inProgress: false, noData: false },
-    { month: '2025-12', spent: 0, received: 0, inProgress: false, noData: false },
-    { month: '2026-01', spent: 0, received: 0, inProgress: false, noData: true },
-    { month: '2026-02', spent: 2500, received: 9900, inProgress: true, noData: false },
+    { month: '2025-11', spent: 1000, received: 0, invested: 0, inProgress: false, noData: false },
+    { month: '2025-12', spent: 0, received: 0, invested: 0, inProgress: false, noData: false },
+    { month: '2026-01', spent: 0, received: 0, invested: 0, inProgress: false, noData: true },
+    { month: '2026-02', spent: 2500, received: 9900, invested: 2000, inProgress: true, noData: false },
   ]);
   const days = dailySpending(txns, '2026-02');
   assert.equal(days.length, 28);
@@ -97,7 +98,7 @@ test('finds monthly payments and not frequent or irregular ones', () => {
   const txns = [...netflix, ...oneOff, ...swiggy, ...twice];
   const merchants = { ...named('Netflix', [...netflix, ...oneOff]), ...named('Swiggy', swiggy), ...named('Twice', twice) };
   assert.deepEqual(recurringPayments(txns, merchants), [
-    { merchant: 'Netflix', category: 'Food', amountPaise: 64_900, count: 3, lastDate: '2026-01-31', nextDate: '2026-02-28' },
+    { merchant: 'Netflix', category: 'Food', cadence: 'monthly', amountPaise: 64_900, count: 3, lastDate: '2026-01-31', nextDate: '2026-02-28' },
   ]);
 });
 
@@ -135,4 +136,92 @@ test('shared labels are not merchants, and paying twice in a day does not hide a
   const merchants = { ...named('Transfer to person', people), ...named('Gym', gym) };
   assert.deepEqual(recurringPayments([...people, ...gym], merchants).map((r) => [r.merchant, r.count]), [['Gym', 3]]);
   assert.deepEqual(topMerchants([...people, ...gym], merchants, '2026-03').map((m) => m.merchant), ['Gym']);
+});
+
+test('every transaction has one flow, and money back is money in', () => {
+  const flows = (['Food', 'Other', 'Cash', 'Investments', 'Transfers', 'Income'] as const)
+    .map((category) => (['debit', 'credit'] as const).map((direction) => flowOf({ category, direction })).join());
+  assert.deepEqual(flows, ['spent,spent', 'spent,spent', 'spent,spent', 'invested,in', 'moved,in', 'in,in']);
+  const txns = [
+    credit('2026-03-01', 1000, 'Income'), debit('2026-03-02', 100, 'Income'), credit('2026-03-03', 2000, 'Investments'),
+    debit('2026-03-03', 500, 'Investments'), credit('2026-03-04', 50, 'Transfers'),
+  ];
+  const s = monthSummary(txns, '2026-03', DONE, ALL);
+  assert.deepEqual([s.received, s.invested, s.spent], [295_000, 50_000, 0]);
+  assert.deepEqual(s.inBySource.map((x) => [x.category, x.amount]), [['Investments', 200_000], ['Income', 90_000], ['Transfers', 5000]]);
+  assert.deepEqual(totals(txns), { in: 305_000, out: 60_000 });
+});
+
+test('transfers between own accounts are neither received nor moved', () => {
+  const other = (t: StoredTxn): StoredTxn => ({ ...t, accountId: 'b' });
+  const flows = (txns: StoredTxn[], month = '2026-03') => {
+    const s = monthSummary(txns, month, DONE, ALL);
+    return [s.received / 100, s.moved / 100];
+  };
+  const out = debit('2026-03-30', 500, 'Transfers');
+  const back = other(credit('2026-04-02', 500, 'Transfers'));
+  assert.deepEqual([flows([out, back]), flows([back, out], '2026-04')], [[0, 0], [0, 0]]); // also across a month end
+  assert.deepEqual(monthlyTrend([out, back], '2026-04', 1, DONE, ALL)[0].received, 0);
+  assert.deepEqual(flows([out, other(credit('2026-03-30', 500, 'Transfers')), other(credit('2026-03-29', 500, 'Transfers'))]), [500, 0]); // each used once
+  assert.deepEqual(flows([out, credit('2026-03-30', 500, 'Transfers')]), [500, 500]); // same account
+  assert.deepEqual(flows([out, other(credit('2026-03-26', 500, 'Transfers'))]), [500, 500]); // too far apart
+  assert.deepEqual(flows([out, other(credit('2026-03-30', 500, 'Income'))]), [500, 500]); // not a transfer
+});
+
+test('cumulative spending ends at the total and never goes below zero', () => {
+  const txns = [credit('2026-02-01', 100), debit('2026-02-02', 300), credit('2026-02-03', 50), debit('2026-02-03', 900, 'Investments')];
+  const days = cumulative(txns, '2026-02');
+  assert.deepEqual([days.length, ...days.slice(0, 4)], [28, 0, 20_000, 15_000, 15_000]);
+  assert.equal(days.at(-1), monthSummary(txns, '2026-02', DONE, ALL).spent);
+});
+
+const sips = (rupees: number, ...dates: string[]) => dates.map((d) => debit(d, rupees, 'Investments'));
+const plans = (txns: StoredTxn[], merchant: string, asOf: string) =>
+  investmentPlans(txns, named(merchant, txns), asOf).map((p) => [p.cadence, p.amountPaise / 100, p.count, p.nextDate]);
+
+test('investment plans: weekly, fortnightly and monthly, with a holiday shift and a missed one', () => {
+  const weekly = sips(500, '2026-01-05', '2026-01-12', '2026-01-21', '2026-01-26', '2026-02-02', '2026-02-16', '2026-02-23'); // 21st late, 9 Feb missed
+  assert.deepEqual(plans(weekly, 'Zerodha', '2026-02-25'), [['weekly', 500, 7, '2026-03-02']]);
+  const fortnightly = sips(700, '2026-01-01', '2026-01-15', '2026-01-30', '2026-02-12', '2026-03-12');
+  assert.deepEqual(plans(fortnightly, 'Groww', '2026-03-15'), [['fortnightly', 700, 5, '2026-03-26']]);
+  const monthly = sips(1000, '2026-01-31', '2026-03-02', '2026-03-31', '2026-06-01'); // April missed
+  assert.deepEqual(plans(monthly, 'ET Money', '2026-06-20'), [['monthly', 1000, 4, '2026-07-01']]);
+  assert.deepEqual(plans(sips(1000, '2026-01-05', '2026-02-05'), 'ET Money', '2026-02-10'), [['monthly', 1000, 2, '2026-03-05']]);
+  assert.deepEqual(investmentPlans(weekly, {}, '2026-02-25').map((p) => [p.merchant, p.perMonthPaise]), [['Investment', 216_667]]);
+});
+
+test('investment plans: several at one fund house, stopped ones, and no plan at all', () => {
+  const two = [...sips(1000, '2026-01-05', '2026-02-05', '2026-03-05'), ...sips(2500, '2026-01-10', '2026-02-10', '2026-03-10')];
+  assert.deepEqual(plans(two, 'HDFC Mutual Fund', '2026-03-20').map((p) => p.slice(0, 3)), [['monthly', 2500, 3], ['monthly', 1000, 3]]);
+  const equal = sips(1000, '2026-01-01', '2026-01-10', '2026-02-02', '2026-02-10', '2026-03-02', '2026-03-10');
+  assert.deepEqual(plans(equal, 'Zerodha', '2026-03-20').map((p) => p.slice(0, 3)), [['monthly', 1000, 3], ['monthly', 1000, 3]]);
+  const sameDay = ['2026-01-05', '2026-01-12', '2026-01-19'].flatMap((d) => sips(500, d, d));
+  assert.deepEqual(plans(sameDay, 'Zerodha', '2026-01-20').map((p) => p.slice(0, 3)), [['weekly', 500, 3], ['weekly', 500, 3]]);
+  const stopped = sips(500, '2026-01-05', '2026-01-12', '2026-01-19');
+  assert.deepEqual([plans(stopped, 'Zerodha', '2026-02-05').length, plans(stopped, 'Zerodha', '2026-02-06').length], [1, 0]);
+  assert.deepEqual(plans(sips(5000, '2026-01-03', '2026-01-07', '2026-02-20', '2026-04-29'), 'Zerodha', '2026-04-30'), []);
+  const food = ['2026-01-05', '2026-01-12', '2026-01-19'].map((d) => debit(d, 500));
+  assert.deepEqual(plans([...food, ...sips(500, '2026-01-05').map((t) => ({ ...t, direction: 'credit' as const }))], 'Zerodha', '2026-01-20'), []);
+});
+
+test('investments by merchant', () => {
+  const groww = [...sips(300, '2026-01-05', '2026-02-05'), credit('2026-02-06', 1000, 'Investments')];
+  const txns = [...groww, ...sips(200, '2026-02-07'), debit('2026-02-07', 999)];
+  const merchants = named('Groww', groww);
+  assert.deepEqual(investmentsByMerchant(txns, merchants), [
+    { merchant: 'Groww', invested: 60_000, returned: 100_000, count: 2, share: 0.75 },
+    { merchant: 'Investment', invested: 20_000, returned: 0, count: 1, share: 0.25 },
+  ]);
+  assert.deepEqual(investmentsByMerchant(txns, merchants, '2026-02').map((m) => m.share), [0.6, 0.4]);
+  assert.deepEqual(investmentsByMerchant(txns, merchants, '2026-03'), []);
+});
+
+test('weekly expenses are recurring, a missed month does not hide one, and a favourite restaurant is not', () => {
+  const maid = ['01', '08', '15', '22'].map((d) => debit(`2026-01-${d}`, 400, 'Bills'));
+  const rent = ['01', '02', '04', '05'].map((m) => debit(`2026-${m}-03`, 9000, 'Rent'));
+  const cafe = ['02', '09', '12', '16', '23', '25', '30'].map((d) => debit(`2026-01-${d}`, 300));
+  const merchants = { ...named('Cleaning', maid), ...named('NoBroker', rent), ...named('Cafe', cafe) };
+  assert.deepEqual(recurringPayments([...maid, ...rent, ...cafe], merchants).map((r) => [r.merchant, r.cadence, r.count, r.nextDate]), [
+    ['NoBroker', 'monthly', 4, '2026-06-03'], ['Cleaning', 'weekly', 4, '2026-01-29'],
+  ]);
 });
