@@ -7,17 +7,18 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "platforms": ["ios", "web"],
+    "platforms": ["ios", "android", "web"],
     "ios": {
       "bundleIdentifier": "com.personal.expensetracker",
       "supportsTablet": false,
       "config": { "usesNonExemptEncryption": false }
     },
+    "android": { "package": "com.personal.expensetracker" },
     "web": { "favicon": "./assets/favicon.png", "output": "single" },
     "experiments": { "reactCompiler": true },
     "plugins": [
       "expo-router",
-      ["expo-font", { "ios": { "fonts": ["./assets/fonts/Inter-Light.ttf", "./assets/fonts/Inter-Regular.ttf", "./assets/fonts/Inter-Medium.ttf"] } }],
+      ["expo-font", { "fonts": ["./assets/fonts/Inter-Light.ttf", "./assets/fonts/Inter-Regular.ttf", "./assets/fonts/Inter-Medium.ttf"] }],
       "expo-secure-store",
       "expo-sqlite",
       ["expo-notifications", { "enableRemoteNotifications": false }],
