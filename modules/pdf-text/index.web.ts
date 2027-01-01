@@ -1,4 +1,4 @@
-// Only for checking the app in a browser on a PC; the iPhone uses PDFKit (ios/PdfTextModule.swift).
+// Only for checking the app in a browser on a PC; the phones use PDFKit and PDFBox (ios/, android/).
 import type { PdfResult } from '../../src/statement/types.ts';
 import { extractWith } from './words.ts';
 

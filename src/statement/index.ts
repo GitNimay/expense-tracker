@@ -16,7 +16,7 @@ export function discardStatement(uri: string): void {
       new File(uri).delete();
     }
   } catch {
-    // Already gone; iOS also empties this cache folder by itself.
+    // Already gone; the phone also empties this cache folder by itself.
   }
 }
 

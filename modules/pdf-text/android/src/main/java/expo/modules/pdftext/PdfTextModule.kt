@@ -36,9 +36,11 @@ class PdfTextModule : Module() {
       Os.chmod(folder.path, 448) // rwx------
     }
 
-    // expo-document-picker copies what was picked to cache/DocumentPicker.
+    // expo-document-picker copies what was picked to cache/DocumentPicker. An export (settings.tsx) has to outlive the share sheet,
+    // which closes before the app it was given to has read it.
     Function("clearPickedFiles") {
       File(context.cacheDir, "DocumentPicker").deleteRecursively()
+      context.cacheDir.listFiles { file -> file.name.startsWith("expenses-") }?.forEach { it.delete() }
       Unit
     }
   }

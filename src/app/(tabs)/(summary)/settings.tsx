@@ -41,7 +41,8 @@ export default function Settings() {
     } catch {
       setProblem('Export failed. Try again.');
     } finally {
-      try { if (file?.exists) file.delete(); } catch { /* iOS empties the cache folder itself */ }
+      // On Android the other app reads it only after this: clearPickedFiles() deletes it at the next start or import.
+      try { if (Platform.OS !== 'android' && file?.exists) file.delete(); } catch { /* iOS empties the cache folder itself */ }
       setExporting(false);
     }
   };
