@@ -77,7 +77,7 @@ export function TxnList({ txns, header, empty }: { txns: StoredTxn[]; header?: R
   const [failed, setFailed] = useState<string | null>(null);
   const sections = useMemo(() => {
     const byMonth = new Map<string, StoredTxn[]>();
-    for (const t of [...txns].sort((a, b) => b.date.localeCompare(a.date))) {
+    for (const t of [...txns].sort((a, b) => (b.date < a.date ? -1 : b.date > a.date ? 1 : 0))) {
       const m = t.date.slice(0, 7);
       byMonth.get(m)?.push(t) ?? byMonth.set(m, [t]);
     }

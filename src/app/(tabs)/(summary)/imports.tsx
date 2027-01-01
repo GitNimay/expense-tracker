@@ -2,7 +2,7 @@ import { Stack } from 'expo-router';
 import { useState } from 'react';
 import type { ImportRecord } from '../../../contract.ts';
 import { accountName, errorText, useData } from '../../../ui/data.tsx';
-import { day, dayLong, plural } from '../../../ui/format.ts';
+import { day, dayLong, plural, range } from '../../../ui/format.ts';
 import { Button, Card, Message, Notice, T, Tile } from '../../../ui/kit.tsx';
 import { confirm } from '../../../ui/lock.tsx';
 import { DataState, Page, StaleNotice } from '../../../ui/page.tsx';
@@ -48,7 +48,7 @@ export default function Imports() {
                     <View style={{ flex: 1, gap: 2 }}>
                       <T>{account(i)}</T>
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 10 }}>
-                        <T v="mini" num color={c.text3}>{`${day(i.periodStart)} to ${dayLong(i.periodEnd)}`}</T>
+                        <T v="mini" num color={c.text3}>{`${range(i.periodStart, i.periodEnd)} ${i.periodEnd.slice(0, 4)}`}</T>
                         <T v="mini" num color={c.text3}>{plural(i.txnCount, 'transaction')}</T>
                       </View>
                       {!i.reconciled && <T v="mini" color={c.warn}>Totals did not match</T>}

@@ -1,11 +1,12 @@
 /* eslint-disable react-hooks/immutability -- shared values are made to be written */
 // The month as a field of tiny pixels. The phone's graphics chip draws it: every point on screen works out which pixel it
 // lies in and what that pixel is doing, so thousands cost the same as one and nothing is kept per pixel.
-import { Canvas, Fill, Shader, Skia } from '@shopify/react-native-skia';
+import { Canvas, Rect, Shader, Skia } from '@shopify/react-native-skia';
 import { useIsFocused } from 'expo-router';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { PixelRatio, View } from 'react-native';
 import { Easing, useAnimatedReaction, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { BAR_HIGH } from './bloom-size.ts';
 
 export type Part = { key: string; color: string; share: number };
@@ -42,7 +43,7 @@ half4 main(float2 p) {
   float2 q = p - center;
   q.x -= drag;
   // Nothing of the bloom is ever below it, so the words and bars there are left alone.
-  if (q.y < radius * 1.15 && abs(q.x) < radius * 1.1) {
+  if (rise < 1.0 && q.y < radius * 1.15 && abs(q.x) < radius * 1.1) {
     // Scrolling lifts it out through the top in one piece, a little ahead of the page, while its pixels go out one by one.
     q.y += rise * rise * radius * 0.9;
     float2 id = floor(q / pitch);
@@ -135,6 +136,9 @@ export function Bloom({ parts, bars, barX, barWidth, width, height, cx, cy, radi
   const choice = useSharedValue(-1); // stays while the choice fades out
   const chosen = useSharedValue(0);
   const ring = useSharedValue(9);
+  // At rest nothing runs at all, and the screen may slow down with it.
+  const [awake, setAwake] = useState(true);
+  const resting = useSharedValue(false);
 
   useEffect(() => {
     born.value = still ? 1 : withTiming(1, { duration: 1500, easing: Easing.out(Easing.quad) });
@@ -151,10 +155,11 @@ export function Bloom({ parts, bars, barX, barWidth, width, height, cx, cy, radi
     const dt = Math.min((timeSincePreviousFrame ?? 16) / 1000, 0.05);
     if (ring.value < 3) ring.value += dt;
     if (clock.value < calmAt.value) clock.value += dt * Math.min(1, (calmAt.value - clock.value) / 1.5 + 0.02);
+    else if (ring.value >= 3 && !resting.value) { resting.value = true; scheduleOnRN(setAwake, false); }
   }, false);
-  useEffect(() => { loop.setActive(focused && !still); return () => loop.setActive(false); }, [loop, focused, still]);
+  useEffect(() => { loop.setActive(awake && focused && !still); return () => loop.setActive(false); }, [loop, awake, focused, still]);
 
-  const wake = () => { 'worklet'; calmAt.value = clock.value + 7; };
+  const wake = () => { 'worklet'; calmAt.value = clock.value + 7; if (resting.value) { resting.value = false; scheduleOnRN(setAwake, true); } };
   useAnimatedReaction(() => finger.value, (f) => {
     press.value = withSpring(f.x < 0 || still ? 0 : 1, { duration: 380, dampingRatio: 0.8 });
     if (f.x >= 0) { last.value = f; wake(); }
@@ -185,7 +190,11 @@ export function Bloom({ parts, bars, barX, barWidth, width, height, cx, cy, radi
   if (!effect) return null;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0 }}>
-      <Canvas style={{ width, height }}><Fill><Shader source={effect} uniforms={uniforms} /></Fill></Canvas>
+      {/* Only where there can be pixels: the phone works for every point that is filled. */}
+      <Canvas style={{ width, height }}>
+        <Rect x={0} y={0} width={width} height={cy + radius * 1.15}><Shader source={effect} uniforms={uniforms} /></Rect>
+        {bars.map((_, i) => <Rect key={i} x={barX} y={fixed.bars[i * 3]} width={barWidth} height={BAR_HIGH}><Shader source={effect} uniforms={uniforms} /></Rect>)}
+      </Canvas>
     </View>
   );
 }

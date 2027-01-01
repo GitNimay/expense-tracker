@@ -1,4 +1,5 @@
 // Phone-only data: merchant and account names, keys of payees, learned categories, last-4 digits. Never uploaded or backed up.
+// Also the server's last answer, so that the app opens with its amounts at once and without a connection.
 import * as Crypto from 'expo-crypto';
 import 'expo-sqlite/localStorage/install';
 import { clearPickedFiles, protectStorage } from '../modules/pdf-text';
@@ -35,6 +36,9 @@ export const local = {
   setLast4: (accountId: string, digits: string) => merge('last4', { [accountId]: digits }),
   names: () => read<string>('names'), // accountId -> "Salary account"
   setName: (accountId: string, name: string) => merge('names', { [accountId]: name }),
+  /** What was last loaded, and when. */
+  snapshot: (): { snapshot: Snapshot; at: number } | null => JSON.parse(localStorage.getItem('snapshot') ?? 'null'),
+  setSnapshot: (snapshot: Snapshot, at: number) => localStorage.setItem('snapshot', JSON.stringify({ snapshot, at })),
   /** Light, dark, or whatever the iPhone is in. */
   look: () => (localStorage.getItem('look') ?? 'auto') as Look,
   setLook: (look: Look) => localStorage.setItem('look', look),
@@ -45,5 +49,5 @@ export const local = {
       localStorage.setItem(key, JSON.stringify(Object.fromEntries(txns.filter((t) => Object.hasOwn(all, t.id)).map((t) => [t.id, all[t.id]]))));
     }
   },
-  clear: () => ['merchants', 'payees', 'salt', 'rules', 'chosen', 'corrected', 'last4', 'names'].forEach((k) => localStorage.removeItem(k)),
+  clear: () => ['merchants', 'payees', 'salt', 'rules', 'chosen', 'corrected', 'last4', 'names', 'snapshot'].forEach((k) => localStorage.removeItem(k)),
 };

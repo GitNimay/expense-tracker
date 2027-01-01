@@ -264,7 +264,18 @@ test('statements side by side, each of its own account and days', () => {
   const statement = (id: string, accountId: string, from: string, to: string) => ({ ...span(from, to), id, accountId });
   const periods = statementPeriods(txns, [statement('3', 'b', '2026-02-01', '2026-02-28'), statement('2', 'a', '2026-02-01', '2026-02-28'), statement('1', 'a', '2026-01-01', '2026-01-31')]);
   assert.deepEqual(periods.map((p) => [p.key, p.spent, p.before?.spent]), [['1', 90_000, undefined], ['3', 8000, undefined], ['2', 30_000, 90_000]]);
-  assert.deepEqual(statementPeriods(txns, [statement('1', 'a', '2025-08-01', '2026-01-31'), statement('2', 'a', '2026-02-01', '2026-02-28')])[1].before, null);
+  assert.deepEqual(statementPeriods(txns, [statement('1', 'a', '2026-01-01', '2026-01-10'), statement('2', 'a', '2026-02-01', '2026-02-28')])[1].before, null);
+});
+
+test('a statement of several months is taken apart, and no month counts twice', () => {
+  const txns = [debit('2026-01-20', 100), debit('2026-02-05', 300), debit('2026-03-05', 50), debit('2026-03-25', 7)];
+  const statement = (id: string, from: string, to: string) => ({ ...span(from, to), id, accountId: 'a' });
+  const half = statement('1', '2026-01-15', '2026-03-10');
+  const of = (...imports: ImportRecord[]) => statementPeriods(txns, imports).map((p) => [p.from, p.to, p.spent, p.partial]);
+  const months = [['2026-01-15', '2026-01-31', 10_000, true], ['2026-02-01', '2026-02-28', 30_000, false]];
+  assert.deepEqual(of(half), [...months, ['2026-03-01', '2026-03-10', 5000, true]]);
+  assert.deepEqual(of(half, statement('2', '2026-02-01', '2026-02-28'), statement('3', '2026-03-01', '2026-03-31')), [...months, ['2026-03-01', '2026-03-31', 5700, false]]);
+  assert.deepEqual(of(statement('1', '2026-01-12', '2026-02-11')), [['2026-01-12', '2026-02-11', 40_000, false]]); // a card's month
 });
 
 test('what changed between two months, the largest first', () => {

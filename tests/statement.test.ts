@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractWith } from '../modules/pdf-text/words.ts';
-import { ImportRequest } from '../src/contract.ts';
+import { ImportRequest } from '../src/schema.ts';
 import { parseCsv, parsePdf } from '../src/statement/parse.ts';
 import { hasSensitive } from '../src/statement/redact.ts';
 import type { ParsedStatement, PdfWord, ReadResult } from '../src/statement/types.ts';

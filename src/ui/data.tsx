@@ -50,25 +50,36 @@ function useStore() {
     setPhone(onPhone());
     void correctOldLabels(s).then((changes) => changes.length && setSnapshot((now) => recoloured(now, changes)));
   }, []);
-  const reload = useCallback(async () => {
-    setLoading(true);
+  /** Without a word, unless it fails. */
+  const refresh = useCallback(async () => {
     try {
       const s = await api.load();
       show(s);
       return s;
     } catch (e) {
       setError(errorText(e));
-    } finally {
-      setLoading(false);
     }
   }, [show]);
+  const reload = useCallback(async () => {
+    setLoading(true);
+    const s = await refresh();
+    setLoading(false);
+    return s;
+  }, [refresh]);
 
   useEffect(() => {
     getConnection().then((c) => {
+      // What was there last time is shown at once, and brought up to date behind it.
+      const last = c && local.snapshot();
+      if (last) {
+        setSnapshot(last.snapshot);
+        setLoadedAt(last.at);
+      }
       setConnection(c);
-      if (c) void reload();
+      if (c) void (last ? refresh() : reload());
     }, () => setConnection(null));
-  }, [reload]);
+  }, [refresh, reload]);
+  useEffect(() => { if (snapshot) local.setSnapshot(snapshot, loadedAt); }, [snapshot, loadedAt]);
 
   const txns = snapshot?.txns;
   const months = useMemo(() => monthsPresent(txns ?? []), [txns]);
@@ -169,7 +180,7 @@ function useStore() {
 }
 
 const Store = createContext<ReturnType<typeof useStore> | null>(null);
-/** Lives inside the lock: locking drops every amount from memory, unlocking loads them again. */
+/** Lives inside the lock: locking drops every amount from memory, unlocking reads them again. */
 export const DataProvider = ({ children }: PropsWithChildren) => <Store value={useStore()}>{children}</Store>;
 export const useData = () => useContext(Store)!;
 

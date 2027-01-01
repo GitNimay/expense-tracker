@@ -51,12 +51,14 @@ export type Plan = {
 /** A month or a statement, set beside the others. */
 export type Period = {
   key: string; from: string; to: string; /** Only a statement has one. */ accountId?: string; spent: number;
-  /** Statements cover only part of this month, so it cannot be the lowest. */ partial: boolean; /** Unknown, not nothing spent. */ noData: boolean;
+  /** Only part of a month, so it cannot be the lowest. */ partial: boolean; /** Unknown, not nothing spent. */ noData: boolean;
   /** What `change` is measured against: the same days of the month before, or that account's last statement. */
   before: { from: string; to: string; accountId?: string; spent: number } | null;
 };
 export type Increase = { category: Category; spent: number; /** prior 3 months */ average: number };
 
+/** For dates and ids. Far quicker than localeCompare(), which asks iOS how the language sorts. */
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 const signed = (t: StoredTxn) => (t.direction === 'debit' ? t.amountPaise : -t.amountPaise);
 const isSpending = (t: StoredTxn) => !NON_SPENDING.includes(t.category);
@@ -89,7 +91,7 @@ export const totals = (txns: Txns) => {
  *  ponytail: the same amount sent out and received from someone else within 3 days looks identical. */
 function withoutOwnTransfers(txns: Txns): Txns {
   const own = new Set<string>();
-  const transfers = txns.filter((t) => t.category === 'Transfers' || t.category === 'Card bills').sort((a, b) => a.date.localeCompare(b.date));
+  const transfers = txns.filter((t) => t.category === 'Transfers' || t.category === 'Card bills').sort((a, b) => order(a.date, b.date));
   for (const same of group(transfers, (t) => t.amountPaise).values()) {
     for (const out of same.filter((t) => t.direction === 'debit')) {
       const apart = (t: StoredTxn) => Math.abs(dayNumber(t.date) - dayNumber(out.date));
@@ -155,26 +157,32 @@ const categoryTotals = (txns: Txns) =>
     .filter((c) => c.spent > 0)
     .sort((a, b) => b.spent - a.spent);
 
-export function monthSummary(txns: Txns, month: string, asOf: string, imports: Imports): MonthSummary {
-  const current = inMonth(txns, month);
+/** What was spent in a month, and against the one before. */
+function monthSpending(txns: Txns, month: string, asOf: string, imports: Imports): Pick<MonthSummary, 'spent' | 'inProgress' | 'throughDay' | 'previous'> {
   const { throughDay, inProgress } = coverage(month, asOf);
-  const spent = spentIn(current);
-  const categories = categoryTotals(current);
-  const categorySum = sum(categories.map((c) => c.spent));
-
+  const spent = spentIn(inMonth(txns, month));
   const previousMonth = addMonths(month, -1);
   const before = inMonth(txns, previousMonth);
   const beforeSpent = spentIn(inProgress ? before.filter((t) => Number(t.date.slice(8)) <= throughDay) : before);
   return {
-    month, spent, ...otherFlows(inMonth(withoutOwnTransfers(txns), month)), inProgress, throughDay,
-    refunds: totals(current.filter(isSpending)).in,
-    byCategory: categories.map((c) => ({ ...c, share: c.spent / categorySum })),
+    spent, inProgress, throughDay,
     previous: before.length && covered(imports, previousMonth, inProgress ? throughDay : daysInMonth(previousMonth))
       ? {
           month: previousMonth, spent: beforeSpent, change: spent - beforeSpent,
           changeRatio: beforeSpent ? (spent - beforeSpent) / beforeSpent : null,
         }
       : null,
+  };
+}
+
+export function monthSummary(txns: Txns, month: string, asOf: string, imports: Imports): MonthSummary {
+  const current = inMonth(txns, month);
+  const categories = categoryTotals(current);
+  const categorySum = sum(categories.map((c) => c.spent));
+  return {
+    month, ...monthSpending(txns, month, asOf, imports), ...otherFlows(inMonth(withoutOwnTransfers(txns), month)),
+    refunds: totals(current.filter(isSpending)).in,
+    byCategory: categories.map((c) => ({ ...c, share: c.spent / categorySum })),
   };
 }
 
@@ -201,7 +209,7 @@ export function monthPeriods(txns: Txns, asOf: string, imports: Imports, most = 
   const months: string[] = [];
   for (let m = present[0]; m && m >= present.at(-1)! && months.length < most; m = addMonths(m, -1)) months.unshift(m);
   return months.map((month) => {
-    const { spent, inProgress, throughDay, previous } = monthSummary(txns, month, asOf, imports);
+    const { spent, inProgress, throughDay, previous } = monthSpending(txns, month, asOf, imports);
     const whole = covered(imports, month, daysInMonth(month));
     return {
       key: month, from: `${month}-01`, to: `${month}-${daysInMonth(month)}`, spent, partial: inProgress || !whole, noData: !whole && !inMonth(txns, month).length,
@@ -210,19 +218,31 @@ export function monthPeriods(txns: Txns, asOf: string, imports: Imports, most = 
   });
 }
 
-/** The last `most` statements, oldest first. Only one about as long as the last of its account is measured against it.
- *  ponytail: a statement is its account and its days, so two that share days both count those. */
+/** Days beyond which a statement holds more than one month. */
+const LONG = 35;
+/** The last `most` statements, oldest first. One that holds several months is taken apart into them: its total is not what
+ *  a month cost. What another statement of the account holds too counts once. Only one about as long as the last of its
+ *  account is measured against it.
+ *  ponytail: two statements that share some days, neither within the other, both count those. */
 export function statementPeriods(txns: Txns, imports: Imports, most = 12): Period[] {
-  const length = (i: Imports[number]) => dayNumber(i.periodEnd) - dayNumber(i.periodStart);
-  const sorted = [...imports].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd) || a.periodStart.localeCompare(b.periodStart));
-  return sorted.map((i, at): Period => {
-    const range = { from: i.periodStart, to: i.periodEnd, accountId: i.accountId };
-    const last = sorted.slice(0, at).findLast((x) => x.accountId === i.accountId && x.periodEnd < i.periodStart);
-    const old = last && Math.abs(length(last) - length(i)) <= 5 ? { from: last.periodStart, to: last.periodEnd, accountId: i.accountId } : null;
-    return {
-      key: i.id, ...range, spent: spentIn(between(txns, range)), partial: false, noData: false,
-      before: old && { ...old, spent: spentIn(between(txns, old)) },
-    };
+  const length = (r: { from: string; to: string }) => dayNumber(r.to) - dayNumber(r.from) + 1;
+  const parts = imports.flatMap(({ id, accountId, periodStart: from, periodEnd: to }) => {
+    if (length({ from, to }) <= LONG) return [{ key: id, accountId, from, to, partial: false }];
+    const months = [];
+    for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addMonths(m, 1)) {
+      const [first, last] = [`${m}-01`, `${m}-${daysInMonth(m)}`];
+      const part = { from: first < from ? from : first, to: last > to ? to : last };
+      months.push({ key: `${id} ${m}`, accountId, ...part, partial: length(part) < daysInMonth(m) - 5 });
+    }
+    return months;
+  });
+  const sorted = parts
+    .filter((p, n) => !parts.some((q, k) => k !== n && q.accountId === p.accountId && q.from <= p.from && q.to >= p.to && (q.from < p.from || q.to > p.to || k < n)))
+    .sort((a, b) => order(a.to, b.to) || order(a.from, b.from));
+  return sorted.map((p, at): Period => {
+    const last = sorted.slice(0, at).findLast((x) => x.accountId === p.accountId && x.to < p.from);
+    const before = last && Math.abs(length(last) - length(p)) <= 5 ? { from: last.from, to: last.to, accountId: last.accountId } : null;
+    return { ...p, spent: spentIn(between(txns, p)), noData: false, before: before && { ...before, spent: spentIn(between(txns, before)) } };
   }).slice(-most);
 }
 
@@ -266,7 +286,7 @@ export function cumulative(txns: Txns, month: string): number[] {
 export const biggestExpenses = (txns: Txns, month: string, limit = 5): StoredTxn[] =>
   inMonth(txns, month)
     .filter((t) => t.direction === 'debit' && isSpending(t))
-    .sort((a, b) => b.amountPaise - a.amountPaise || b.date.localeCompare(a.date))
+    .sort((a, b) => b.amountPaise - a.amountPaise || order(b.date, a.date))
     .slice(0, limit);
 
 /** Labels such as "Transfer to person" cover unrelated payments, so they are not merchants. */
@@ -296,7 +316,7 @@ type Run = { ts: StoredTxn[]; /** The last step was on schedule. */ steady: bool
  * proof (3 monthly, 4 otherwise), and a payment in between ends the run: a favourite restaurant is not a subscription.
  */
 function schedules(payments: StoredTxn[], sip: boolean) {
-  let left = [...payments].sort((a, b) => a.date.localeCompare(b.date));
+  let left = [...payments].sort((a, b) => order(a.date, b.date));
   return CADENCES.flatMap((c) => {
     const every = (gap: number, n = 1) => gap >= c.from * n && gap <= c.to * n;
     const runs: Run[] = [];
@@ -345,7 +365,7 @@ export function recurringPayments(txns: Txns, merchants: Merchants): Recurring[]
       else clusters.push([t]);
     }
     for (const cluster of clusters) {
-      const [latest] = schedules(cluster, false).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
+      const [latest] = schedules(cluster, false).sort((a, b) => order(b.lastDate, a.lastDate));
       if (!latest) continue;
       const { category, cadence, amountPaise, count, lastDate, nextDate } = latest;
       found.push({ merchant, category, cadence, amountPaise, count, lastDate, nextDate });

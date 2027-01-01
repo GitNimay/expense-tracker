@@ -1,11 +1,12 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 import { FONT, useColors } from '../../ui/theme.ts';
 
-/** The iPhone's own tab bar: Liquid Glass on iOS 26, and it shrinks out of the way while you scroll. */
+/** The iPhone's own tab bar: Liquid Glass on iOS 26, and it shrinks out of the way while you scroll.
+ *  Sections out of sight are drawn when the phone has nothing better to do, and keep their place without working. */
 export default function TabLayout() {
   const c = useColors();
   return (
-    <NativeTabs tintColor={c.ink} labelStyle={{ fontFamily: FONT.medium, fontSize: 10 }} minimizeBehavior="onScrollDown">
+    <NativeTabs tintColor={c.ink} labelStyle={{ fontFamily: FONT.medium, fontSize: 10 }} minimizeBehavior="onScrollDown" activityEnabled>
       <NativeTabs.Trigger name="(summary)">
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="circle.hexagongrid.fill" md="home" />

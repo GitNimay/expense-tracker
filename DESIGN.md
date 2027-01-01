@@ -20,7 +20,8 @@ Nothing is heavier than medium. Large type is tracked tighter. Never set `fontWe
 
 ## Layout
 
-- 20 points from every edge. Groups are held together by space and hairlines that start where the words start.
+- One centre line: title, month, figures, charts and single buttons all sit on it, with a button at either side of the title. Only lists run from edge to edge, names on the left and amounts on the right.
+- 20 points from every edge; 28 around the large amount, 40 above a heading, 6 below it. Groups are held together by space and hairlines that start where the words start.
 - One large amount per screen, then the evidence for it, then the list.
 - One line of words where one will do. No helper text that repeats the heading.
 - Grey fills only for what can be pressed. Floating controls are Liquid Glass where the iPhone has it.
@@ -30,6 +31,7 @@ Nothing is heavier than medium. Large type is tracked tighter. Never set `fontWe
 - **Pixels are the money.** On Home the month is a bloom of tiny square pixels, divided between the categories by their share. Scrolling lifts it out through the top of the screen, never down over the words; a bar beside each category stays. One shader draws all of it (`src/ui/bloom-canvas.tsx`), and touching, swiping and scrolling can interrupt each other. The charts in Spending and Invest use the same pixels.
 - **Light is for arriving.** Soft colour moves behind the lock and clears when the app opens (`src/ui/glow-canvas.tsx`). It is never behind a list.
 - Whatever can be pressed gives a little under the finger (`Press`). Words and amounts that change rise into place (`Swap`).
+- Nothing runs while nothing moves: loops stop at rest, sections out of sight do no work, and a shader fills only where there can be pixels.
 - Springs, never fixed-length curves, for anything a finger can change. Nothing moves without a cause, and drawing stops when there is nothing left to show.
 - With Reduce Motion on, everything is simply in place.
 

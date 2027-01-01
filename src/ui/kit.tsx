@@ -1,6 +1,6 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useLayoutEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import {
   ActivityIndicator, FlatList, Modal, Pressable, type PressableProps, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
@@ -41,23 +41,28 @@ export function Money({ paise, v = 'label', color, whole, plus, style }: { paise
   );
 }
 
-const WHEEL = '0123456789'.split('');
-/** One place of a number. The wheel turns to its digit, so a change reads as the amount moving, not as new text. */
+/** One place of a number. The old digit leaves as the new one arrives, upwards when it grows, so a change reads as the amount moving. */
 function Digit({ n, size, line, color }: { n: number; size: number; line: number; color?: ColorValue }) {
-  const at = useSharedValue(n);
-  useEffect(() => { at.value = withSpring(n, { mass: 1, stiffness: 120, damping: 20 }); }, [at, n]);
+  const [last, setLast] = useState({ n, old: n, turn: 0 });
+  if (last.n !== n) setLast({ n, old: last.n, turn: last.turn + 1 });
+  const at = useSharedValue(0);
+  useEffect(() => { at.value = withSpring(last.turn, { mass: 1, stiffness: 150, damping: 24.5, overshootClamping: true }); }, [at, last.turn]);
+  const glyph = (digit: number) => <Glyph size={size} line={line} color={color}>{String(digit)}</Glyph>;
   return (
     <View style={{ height: line }}>
+      {/* Every digit is as wide as a 0, so its neighbours stay where they are. */}
       <View style={{ opacity: 0 }}><Glyph size={size} line={line}>0</Glyph></View>
-      {WHEEL.map((d, i) => <Spoke key={d} i={i} at={at} line={line}><Glyph size={size} line={line} color={color}>{d}</Glyph></Spoke>)}
+      {last.turn > 0 && <Spoke at={at} turn={last.turn} line={line} up={n > last.old} leaves>{glyph(last.old)}</Spoke>}
+      <Spoke at={at} turn={last.turn} line={line} up={n > last.old}>{glyph(n)}</Spoke>
     </View>
   );
 }
-/** A digit fades and shrinks as it leaves its place, so nothing is ever cut in half. */
-function Spoke({ i, at, line, children }: PropsWithChildren<{ i: number; at: SharedValue<number>; line: number }>) {
+/** Fades and shrinks out of its place, so nothing is ever cut in half. */
+function Spoke({ at, turn, line, up, leaves, children }: PropsWithChildren<{ at: SharedValue<number>; turn: number; line: number; up: boolean; leaves?: boolean }>) {
   const style = useAnimatedStyle(() => {
-    const off = i - at.value;
-    return { opacity: Math.max(0, 1 - Math.abs(off) * 1.5), transform: [{ translateY: off * line * 0.6 }, { scale: 1 - Math.min(1, Math.abs(off)) * 0.25 }] };
+    const left = Math.max(0, Math.min(1, turn - at.value)); // of the turn
+    const off = leaves ? 1 - left : left;
+    return { opacity: Math.max(0, 1 - off * 1.5), transform: [{ translateY: off * line * 0.6 * (up === !leaves ? 1 : -1) }, { scale: 1 - off * 0.25 }] };
   });
   return <Animated.View style={[StyleSheet.absoluteFill, { alignItems: 'center' }, style]}>{children}</Animated.View>;
 }
@@ -89,6 +94,17 @@ export function Icon({ name, size = 16, color }: { name: IconName; size?: number
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
       <SymbolView name={name} size={size} tintColor={color ?? c.ink} />
+    </View>
+  );
+}
+
+/** The amount a screen is about and one line on it, on the centre line of the screen like everything above the lists. */
+export function Hero({ paise, color, children }: PropsWithChildren<{ paise: number; color?: ColorValue }>) {
+  const c = useColors();
+  return (
+    <View style={{ alignItems: 'center', marginTop: 28, marginBottom: 28, gap: 4 }} accessibilityLiveRegion="polite">
+      <Rolling paise={paise} color={color} />
+      <T v="small" num color={c.text3} style={{ textAlign: 'center' }}>{children}</T>
     </View>
   );
 }
@@ -192,6 +208,29 @@ export function Chips<V extends string | null>({ options, selected, onPick }: { 
   );
 }
 
+/** Two or three choices of which one is always on, across the whole width. The mark slides to the one picked. */
+export function Segments<V extends string>({ options, selected, onPick }: { options: { value: V; label: string }[]; selected: V; onPick: (v: V) => void }) {
+  const c = useColors();
+  const [width, setWidth] = useState(0);
+  const at = options.findIndex((o) => o.value === selected);
+  const x = useSharedValue(at);
+  useEffect(() => { x.value = withSpring(at, { duration: 380, dampingRatio: 0.86 }); }, [x, at]);
+  const each = (width - 6) / options.length;
+  const mark = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * each }] }));
+  return (
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', padding: 3, borderRadius: 999, backgroundColor: c.paper }}>
+      {width > 0 && <Animated.View style={[{ position: 'absolute', top: 3, bottom: 3, left: 3, width: each, borderRadius: 999, backgroundColor: c.ink }, mark]} />}
+      {options.map((o) => (
+        <Pressable
+          key={o.value} accessibilityRole="button" accessibilityState={{ selected: o.value === selected }} accessibilityLabel={o.label} hitSlop={{ top: 6, bottom: 6 }}
+          onPress={() => { if (o.value !== selected) { tick(); onPick(o.value); } }} style={{ flex: 1, minHeight: 32, paddingVertical: 5, alignItems: 'center', justifyContent: 'center' }}>
+          <T color={o.value === selected ? c.onInk : c.text2} numberOfLines={1}>{o.label}</T>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 /** A heading and its rows, straight on the canvas. Space around it does what a box would. */
 export function Card({ title, note, right, children, style }: PropsWithChildren<{ title?: string; note?: string; right?: ReactNode; style?: ViewStyle }>) {
   return (
@@ -204,7 +243,7 @@ export function Card({ title, note, right, children, style }: PropsWithChildren<
 export function ListTop({ title, note, right }: { title: string; note?: string; right?: ReactNode }) {
   const c = useColors();
   return (
-    <View style={{ marginTop: 36, marginBottom: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12 }}>
+    <View style={{ marginTop: 40, marginBottom: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12 }}>
       <T v="title" accessibilityRole="header">{title}</T>
       {note && <T v="small" num color={c.text3}>{note}</T>}
       {right}
@@ -227,6 +266,7 @@ type RowProps = {
 export function Row({ title, facts, value, under, tile, chart, end, onPress, opens, first, on, label, hint }: RowProps) {
   const c = useColors();
   const shown = facts?.filter(Boolean);
+  const roomy = useRoomy();
   return (
     <Press
       accessible accessibilityRole={onPress ? 'button' : undefined} accessibilityState={on === undefined ? undefined : { selected: on }}
@@ -239,7 +279,8 @@ export function Row({ title, facts, value, under, tile, chart, end, onPress, ope
         <View style={s.wrap}>
           <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: value ? 110 : 0, gap: 1 }}>
             <T numberOfLines={2}>{title}</T>
-            {!!shown?.length && <View style={s.facts}>{shown.map((f) => <T key={f} v="mini" num color={c.text3}>{f}</T>)}</View>}
+            {/* Several stay on one line, and the last gives way; a single one is a sentence and may wrap. */}
+            {!!shown?.length && <View style={[s.facts, roomy && shown.length > 1 && { flexWrap: 'nowrap' }]}>{shown.map((f, i) => <T key={f} v="mini" num color={c.text3} numberOfLines={roomy && shown.length > 1 ? 1 : undefined} style={{ flexShrink: i === shown.length - 1 ? 1 : 0 }}>{f}</T>)}</View>}
           </View>
           {value !== undefined && (
             <View style={{ marginLeft: 'auto', alignItems: 'flex-end', gap: 1 }}>
@@ -286,11 +327,11 @@ export function Notice({ icon = ICONS.warn, title, children, action, bad }: Prop
 export function Message({ title, children, action, more }: PropsWithChildren<{ title: string; action?: Action; more?: ReactNode }>) {
   const c = useColors();
   return (
-    <View style={{ paddingTop: 32, gap: 6 }}>
-      <T v="title" accessibilityRole="header">{title}</T>
-      {children && <T v="body" color={c.text3}>{children}</T>}
+    <View style={{ paddingTop: 72, gap: 6, alignItems: 'center' }}>
+      <T v="title" accessibilityRole="header" style={{ textAlign: 'center' }}>{title}</T>
+      {children && <T v="body" color={c.text3} style={{ textAlign: 'center', maxWidth: 300 }}>{children}</T>}
       {action && <View style={{ marginTop: 20 }}><Button kind="main" {...action} /></View>}
-      {more && <View style={{ marginTop: 12, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{more}</View>}
+      {more && <View style={{ marginTop: 12, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>{more}</View>}
     </View>
   );
 }
@@ -339,12 +380,12 @@ export function PickSheet<V extends string | null>({ title, note, options, selec
 export function SheetHeader({ title, note, onClose, close = 'Cancel' }: { title: string; note?: string; onClose: () => void; close?: string }) {
   const c = useColors();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: EDGE, paddingTop: 20, paddingBottom: 14 }}>
-      <View style={{ flex: 1, gap: 2 }}>
-        <T v="title" accessibilityRole="header">{title}</T>
-        {note && <T v="small" color={c.text3}>{note}</T>}
+    <View style={{ minHeight: 76, justifyContent: 'center', paddingHorizontal: EDGE + 48, paddingVertical: 16 }}>
+      <View style={{ alignItems: 'center', gap: 2 }}>
+        <T v="title" accessibilityRole="header" style={{ textAlign: 'center' }}>{title}</T>
+        {note && <T v="small" color={c.text3} style={{ textAlign: 'center' }}>{note}</T>}
       </View>
-      <IconButton icon={close === 'Cancel' ? ICONS.close : ICONS.check} label={close} onPress={onClose} size={36} />
+      <View style={{ position: 'absolute', top: 20, right: EDGE }}><IconButton icon={close === 'Cancel' ? ICONS.close : ICONS.check} label={close} onPress={onClose} size={36} /></View>
     </View>
   );
 }
@@ -357,21 +398,21 @@ const s = StyleSheet.create({
   facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 10 },
 });
 
-/** Two or three figures side by side, held together by space alone. */
+/** Two or three figures side by side, each on the middle of its share of the width. */
 export function Stats({ items }: { items: { value: ReactNode; label: string; color?: string; icon?: IconName; say?: string; onPress?: () => void }[] }) {
   const c = useColors();
   const roomy = useRoomy();
   return (
-    <View style={{ marginTop: 20, flexDirection: roomy ? 'row' : 'column', gap: 16 }}>
+    <View style={{ marginTop: 24, flexDirection: roomy ? 'row' : 'column', gap: roomy ? 8 : 16 }}>
       {items.map(({ value, label, color, icon, say, onPress }) => (
         <Press
           key={label} accessible accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={say ?? `${label}, ${value}`} disabled={!onPress} onPress={onPress} hitSlop={6}
-          style={[{ gap: 3, minHeight: 44 }, roomy && { flex: 1 }]}>
+          style={[{ gap: 3, minHeight: 44, alignItems: 'center' }, roomy && { flex: 1 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             {icon && <Icon name={icon} size={11} color={color ?? c.text3} />}
             <T v="small" color={c.text3}>{label}</T>
           </View>
-          <Swap of={say ?? String(value)}>{typeof value === 'string' ? <T v="heading" num numberOfLines={1} adjustsFontSizeToFit>{value}</T> : value}</Swap>
+          <Swap of={say ?? String(value)} style={{ alignItems: 'center' }}>{typeof value === 'string' ? <T v="heading" num numberOfLines={1} adjustsFontSizeToFit>{value}</T> : value}</Swap>
         </Press>
       ))}
     </View>

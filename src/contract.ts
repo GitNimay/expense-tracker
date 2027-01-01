@@ -1,6 +1,8 @@
-// The only data that crosses from phone to Worker to D1. Strict schemas: unknown keys are rejected,
-// and no field is free text, so statement text, names and account numbers cannot travel.
-import { z } from 'zod';
+// The only data that crosses from phone to Worker to D1. What is let through is in schema.ts, which starts a validator
+// and so is loaded only where something is checked.
+import type { Account, Txn } from './schema.ts';
+
+export type { Account, CategoryChange, ImportRequest, Txn } from './schema.ts';
 
 /** In the order they are offered. Stored data uses these names, so one may be added but never renamed or removed.
  *  The database takes one or two words of letters, up to 14; this list is what the Worker enforces. */
@@ -16,35 +18,8 @@ export const BANKS = ['HDFC', 'ICICI', 'SBI', 'Axis', 'Kotak', 'Other'] as const
  *  Money sent to a person is spending: a statement cannot show it coming back. */
 export const NON_SPENDING: readonly Category[] = ['Investments', 'Card bills', 'Transfers', 'Income'];
 
-const isoDate = z.iso.date();
-export const Txn = z.strictObject({
-  date: isoDate,
-  amountPaise: z.int().positive().max(1e12),
-  direction: z.enum(['debit', 'credit']),
-  category: z.enum(CATEGORIES),
-  /** 0,1,2… among rows sharing account+date+amount+direction. Makes re-imports idempotent.
-   *  ponytail: two identical payments on one day, split between two statements, count once. Statements that hold whole
-   *  days (HDFC savings) are safe; anything better needs the bank's reference number, which is not stored. */
-  seq: z.int().min(0).max(999),
-});
-export const Account = z.strictObject({ id: z.uuid(), bank: z.enum(BANKS) });
-export const ImportRequest = z.strictObject({
-  account: Account,
-  periodStart: isoDate,
-  periodEnd: isoDate,
-  reconciled: z.boolean(),
-  txns: z.array(Txn).min(1).max(3000),
-}).refine((r) => r.periodStart <= r.periodEnd, 'Period is reversed');
-const CategoryChange = z.strictObject({ id: z.string().max(120), category: z.enum(CATEGORIES) });
-/** One change, or many that are stored together or not at all. */
-export const CategoryPatch = z.union([CategoryChange, z.strictObject({ changes: z.array(CategoryChange).min(1).max(3000) })]);
-
 export type Category = (typeof CATEGORIES)[number];
 export type Bank = (typeof BANKS)[number];
-export type Txn = z.infer<typeof Txn>;
-export type CategoryChange = z.infer<typeof CategoryChange>;
-export type Account = z.infer<typeof Account>;
-export type ImportRequest = z.infer<typeof ImportRequest>;
 export type StoredTxn = Txn & { id: string; accountId: string };
 export type ImportRecord = {
   id: string; accountId: string; periodStart: string; periodEnd: string;

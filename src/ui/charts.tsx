@@ -57,13 +57,14 @@ export function PixelColumns({ stacks, selected, onSelect }: { stacks: Stack[]; 
   const [seen, setSeen] = useState(stacks);
   const added = stacks.filter((s) => !seen.some((x) => x.key === s.key));
   if (added.length) setSeen([...seen, ...added]);
-  // The first column starts at one edge and the last ends at the other; a few stay together on the left.
+  // The first column starts at one edge and the last ends at the other; a few stay together in the middle.
   const wide = Math.max(3, Math.min(14, Math.floor((Math.min((width + GAP) / stacks.length, SLOT) - GAP) / PITCH)));
   const step = Math.min(SLOT, (width - wide * PITCH + 1) / Math.max(1, stacks.length - 1));
+  const start = (width - wide * PITCH + 1 - step * (stacks.length - 1)) / 2;
   const unit = pixelUnit(Math.max(...stacks.map((s) => s.value), 1), wide * ROWS, [1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9]);
   const column = (s: Stack, i: number) => (
     <Column
-      key={s.key} stack={s} count={i < 0 || s.value <= 0 ? 0 : Math.max(1, Math.round(s.value / unit))} place={i} left={Math.round(i * step)} wide={wide} chosen={selected === s.key} lit={!selected || selected === s.key}
+      key={s.key} stack={s} count={i < 0 || s.value <= 0 ? 0 : Math.max(1, Math.round(s.value / unit))} place={i} left={Math.round(start + i * step)} wide={wide} chosen={selected === s.key} lit={!selected || selected === s.key}
       onPress={() => { tick(); onSelect(s.key); }}
     />
   );
@@ -73,7 +74,7 @@ export function PixelColumns({ stacks, selected, onSelect }: { stacks: Stack[]; 
       <View style={{ height: HEIGHT + LABEL }}>
         {width > 0 && [...stacks.map(column), ...seen.filter((s) => !stacks.some((x) => x.key === s.key)).map((s) => column(s, -1))]}
       </View>
-      <T v="mini" num color={c.text3} style={{ marginTop: 10 }}>{pixelWords(unit)}</T>
+      <T v="mini" num color={c.text3} style={{ marginTop: 10, textAlign: 'center' }}>{pixelWords(unit)}</T>
     </View>
   );
 }

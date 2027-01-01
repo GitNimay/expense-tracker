@@ -6,8 +6,7 @@ import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, View 
 import { local, type Look } from '../../../local.ts';
 import { accountName, bankName, errorText, useData } from '../../../ui/data.tsx';
 import { host, localDate, plural } from '../../../ui/format.ts';
-import { tick } from '../../../ui/haptics.ts';
-import { Button, Card, Chips, EDGE, Field, Notice, Row, SheetHeader, Stats, Tile } from '../../../ui/kit.tsx';
+import { Button, Card, EDGE, Field, Notice, Row, Segments, SheetHeader, Stats, Tile } from '../../../ui/kit.tsx';
 import { confirm } from '../../../ui/lock.tsx';
 import { setLook } from '../../../ui/look.ts';
 import { Page } from '../../../ui/page.tsx';
@@ -60,7 +59,7 @@ export default function Settings() {
           {!snapshot?.accounts.length && <Row first title={snapshot ? 'None' : loading ? 'Loading' : 'Could not load'} facts={[snapshot ? 'Added with your first import' : loading ? undefined : error ?? undefined]} />}
         </Card>
         <Card title="Appearance" style={{ paddingTop: 8 }}>
-          <Chips options={LOOKS} selected={look} onPick={(to) => { tick(); pickLook(to); setLook(to); }} />
+          <Segments options={LOOKS} selected={look} onPick={(to) => { pickLook(to); setLook(to); }} />
         </Card>
         <Card title="Data">
           <Row first tile={<Tile icon={ICONS.file} />} title="Imports" value={snapshot ? String(snapshot.imports.length) : undefined} opens onPress={() => router.push('/imports')} />
@@ -72,7 +71,7 @@ export default function Settings() {
           <Row tile={<Tile icon={ICONS.export} />} title={exporting ? 'Exporting' : 'Export'} facts={['JSON, not encrypted']} opens onPress={snapshot && !exporting ? share : undefined} />
         </Card>
         <WhereItLives />
-        <View style={{ marginTop: 32, alignItems: 'flex-start' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
+        <View style={{ marginTop: 40, alignItems: 'center' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
         {erasing && <Erase onClose={() => setErasing(false)} />}
       </Page>
     </>
@@ -108,7 +107,7 @@ function Erase({ onClose }: { onClose: () => void }) {
           <View style={{ marginTop: 20, marginBottom: 12 }}>
             <Field label={`Type ${WORD} to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="characters" />
           </View>
-          <View style={{ alignItems: 'flex-start' }}><Button kind="danger" title="Erase everything" busy={busy} disabled={typed.trim().toUpperCase() !== WORD} onPress={erase} /></View>
+          <View style={{ alignItems: 'center' }}><Button kind="danger" title="Erase everything" busy={busy} disabled={typed.trim().toUpperCase() !== WORD} onPress={erase} /></View>
           {problem && (
             <Notice bad title="Erase did not finish" action={{
               title: 'Clear only this iPhone',

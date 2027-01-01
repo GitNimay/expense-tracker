@@ -5,7 +5,7 @@ import { cumulative, formatINR, monthSummary, recurringPayments } from '../../..
 import { Pace, PixelBar, PixelColumns } from '../../../ui/charts.tsx';
 import { useData } from '../../../ui/data.tsx';
 import { day, monthName, monthShort } from '../../../ui/format.ts';
-import { Card, CategoryTile, Message, Money, Rolling, Row, T } from '../../../ui/kit.tsx';
+import { Card, CategoryTile, Hero, Message, Money, Row, T } from '../../../ui/kit.tsx';
 import { DataState, Page, StaleNotice, StatusVeil, TopBar, useOpenTransactions } from '../../../ui/page.tsx';
 import { categoryIcon, ICONS, useColors, useTints } from '../../../ui/theme.ts';
 
@@ -80,11 +80,8 @@ function Month() {
   return (
     <>
       <StaleNotice />
-      <View style={{ marginTop: 28, marginBottom: 20 }} accessibilityLiveRegion="polite">
-        {/* A column lends the one figure its own amount, and touching it again gives the month back. */}
-        <Rolling paise={one?.value ?? spent} />
-        <T v="small" num color={c.text3}>{one ? `${one.key}, ${percent(one.share)} of spending` : `Spent ${inProgress ? '' : 'in '}${when}`}</T>
-      </View>
+      {/* A column lends the one figure its own amount, and touching it again gives the month back. */}
+      <Hero paise={one?.value ?? spent}>{one ? `${one.key}, ${percent(one.share)} of spending` : `Spent ${inProgress ? '' : 'in '}${when}`}</Hero>
 
       {spent > 0 && (
         <>

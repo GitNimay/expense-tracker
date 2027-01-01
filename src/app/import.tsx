@@ -7,9 +7,10 @@ import Animated, { FadeIn, useAnimatedProps, useAnimatedStyle, useReducedMotion,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { formatINR } from '../analytics.ts';
-import { ImportRequest, txnId, type Account, type Category, type ImportResult } from '../contract.ts';
+import { txnId, type Account, type Category, type ImportResult } from '../contract.ts';
 import { local } from '../local.ts';
 import { learnKey, others } from '../statement/classify.ts';
+import { ImportRequest } from '../schema.ts';
 import { discardStatement, readStatement } from '../statement/index.ts';
 import type { MerchantRules, ParsedStatement, ParsedTxn, StatementCheck } from '../statement/types.ts';
 import { Aura } from '../ui/aura.tsx';

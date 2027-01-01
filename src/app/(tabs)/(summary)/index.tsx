@@ -15,18 +15,14 @@ import { DataState, Page, PAGE, StaleNotice, StatusVeil, TopBar, useOpenTransact
 import { tick } from '../../../ui/haptics.ts';
 import { ICONS, useColors, useDark, useTints } from '../../../ui/theme.ts';
 
-const buttons = (
-  <>
-    <IconButton icon={ICONS.add} label="Import a statement" onPress={() => router.push('/import')} />
-    <IconButton icon={ICONS.settings} label="Settings" onPress={() => router.push('/settings')} />
-  </>
-);
+const settings = <IconButton icon={ICONS.settings} label="Settings" onPress={() => router.push('/settings')} />;
+const add = <IconButton icon={ICONS.add} label="Import a statement" onPress={() => router.push('/import')} />;
 
 export default function Home() {
   const { snapshot } = useData();
   return (
     <>
-      {snapshot?.txns.length ? <Month /> : <Page><TopBar title="Home">{buttons}</TopBar><DataState /></Page>}
+      {snapshot?.txns.length ? <Month /> : <Page><TopBar title="Home" left={settings}>{add}</TopBar><DataState /></Page>}
       <StatusVeil />
     </>
   );
@@ -60,8 +56,8 @@ function Month() {
   const inset = EDGE + 40;
   const few = byCategory.length <= SHOWN + 1;
   const rest = byCategory.slice(SHOWN);
-  const add = (key: 'spent' | 'share') => rest.reduce((n, x) => n + x[key], 0);
-  const list: { category: Category | typeof REST; spent: number; share: number }[] = few ? byCategory : [...byCategory.slice(0, SHOWN), { category: REST, spent: add('spent'), share: add('share') }];
+  const left = (key: 'spent' | 'share') => rest.reduce((n, x) => n + x[key], 0);
+  const list: { category: Category | typeof REST; spent: number; share: number }[] = few ? byCategory : [...byCategory.slice(0, SHOWN), { category: REST, spent: left('spent'), share: left('share') }];
   const [listTop, setListTop] = useState(0);
   const bars = useMemo<Bar[]>(() => {
     const until = (n: number) => Math.min(1, list.slice(0, n).reduce((sum, x) => sum + x.spent, 0) / total);
@@ -123,11 +119,11 @@ function Month() {
           scroll={scroll} picked={pickedAt} finger={finger} tapped={tapped} pull={pull}
         />
       )}
-      <TopBar title={monthName(month)} month>{buttons}</TopBar>
+      <TopBar title={monthName(month)} month left={settings}>{add}</TopBar>
       <StaleNotice />
 
       {/* Measured out here: on iOS the detector is a view of its own, in which its child is always at 0. */}
-      <View onLayout={(e) => setTop(e.nativeEvent.layout.y)} style={{ marginTop: 20, marginHorizontal: -EDGE }}>
+      <View onLayout={(e) => setTop(e.nativeEvent.layout.y)} style={{ marginTop: 16, marginHorizontal: -EDGE }}>
       <GestureDetector gesture={gesture}>
         <View
           accessible accessibilityRole="adjustable" accessibilityLabel={`Spending by category. ${list.map((x) => `${x.category} ${percent(x.share)}`).join(', ')}`}
@@ -137,7 +133,7 @@ function Month() {
       </GestureDetector>
       </View>
 
-      <View style={{ alignItems: 'center', marginTop: 22, gap: 2 }} accessible accessibilityLiveRegion="polite" accessibilityLabel={ring ? `${ring.category}, ${formatINR(ring.spent)}` : `${formatINR(spent)} spent`}>
+      <View style={{ alignItems: 'center', marginTop: 24, gap: 4 }} accessible accessibilityLiveRegion="polite" accessibilityLabel={ring ? `${ring.category}, ${formatINR(ring.spent)}` : `${formatINR(spent)} spent`}>
         <Rolling paise={ring?.spent ?? spent} />
         <T v="small" num color={c.text3}>
           {ring ? `${ring.category}, ${percent(ring.share)}` : !previous ? `Spent${inProgress ? ` ${span(throughDay, month)}` : ''}` : previous.change
@@ -146,7 +142,7 @@ function Month() {
         </T>
       </View>
 
-      <View style={{ marginTop: 16 }}>
+      <View style={{ marginTop: 4 }}>
         <Stats items={flows.map(({ label, paise, color, icon, flow }) => ({ label, color, icon, say: `${label}, ${formatINR(paise)}`, value: <Money v="heading" paise={paise} whole />, onPress: () => open({ month, flow }) }))} />
       </View>
 

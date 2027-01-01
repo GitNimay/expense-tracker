@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { flowOf, formatINR, totals, type Flow } from '../../../analytics.ts';
@@ -36,8 +36,10 @@ export default function Activity() {
     navigation.setParams({ month: undefined, flow: undefined }); // router.setParams() does not reach this screen, and the same month would not open twice
   }, [params.month, params.flow, navigation]);
 
+  // Typing goes first; the list follows when it can.
+  const typed = useDeferredValue(search);
   const shown = useMemo(() => {
-    const words = search.trim().toLowerCase();
+    const words = typed.trim().toLowerCase();
     const digits = words.replace(/[₹,\s]/g, '');
     return (snapshot?.txns ?? []).filter((t) =>
       (!filters.flow || flowOf(t) === filters.flow) &&
@@ -47,7 +49,7 @@ export default function Activity() {
       (!words ||
         (merchants[t.id] ?? '').toLowerCase().includes(words) || t.category.toLowerCase().includes(words) ||
         dayLong(t.date).toLowerCase().includes(words) || (/^\d/.test(digits) && formatINR(t.amountPaise).replace(/[₹,]/g, '').startsWith(digits))));
-  }, [snapshot, merchants, filters, search]);
+  }, [snapshot, merchants, filters, typed]);
 
   if (!snapshot?.txns.length) return <><Page><TopBar title="Activity">{add}</TopBar><DataState /></Page><StatusVeil /></>;
 
@@ -101,7 +103,7 @@ export default function Activity() {
             <SheetHeader title="Filter" close="Done" onClose={() => setFiltering(false)} />
             <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
               {keys.map((key, i) => <Row key={key} first={i === 0} title={choices[key].title} value={picked(key) ?? 'All'} opens onPress={() => setChoosing(key)} />)}
-              {active.length > 0 && <View style={{ marginTop: 20, alignItems: 'flex-start' }}><Button title="Clear" onPress={() => setFilters({ ...NONE, flow: filters.flow })} /></View>}
+              {active.length > 0 && <View style={{ marginTop: 20, alignItems: 'center' }}><Button title="Clear" onPress={() => setFilters({ ...NONE, flow: filters.flow })} /></View>}
             </ScrollView>
           </View>
           {choosing && (
@@ -136,15 +138,15 @@ function Top({ search, onSearch }: { search: string; onSearch: (v: string) => vo
     }
   };
   const under = useAnimatedStyle(() => ({ opacity: 1 - grown.value }));
-  const over = useAnimatedStyle(() => ({ opacity: Math.min(1, grown.value * 4), width: 40 + grown.value * (width - 40), right: 48 * (1 - grown.value) }));
+  const over = useAnimatedStyle(() => ({ opacity: Math.min(1, grown.value * 4), width: 40 + grown.value * (width - 40) }));
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       <Animated.View style={under} pointerEvents={open ? 'none' : 'auto'} accessibilityElementsHidden={open} importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}>
-        <TopBar title="Activity"><IconButton icon={ICONS.search} label="Search" onPress={() => toggle(true)} />{add}</TopBar>
+        <TopBar title="Activity" left={<IconButton icon={ICONS.search} label="Search" onPress={() => toggle(true)} />}>{add}</TopBar>
       </Animated.View>
       <Animated.View
         pointerEvents={open ? 'auto' : 'none'} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
-        style={[{ position: 'absolute', bottom: 0, height: 44, borderRadius: 22, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingLeft: 13, backgroundColor: c.cell }, over]}>
+        style={[{ position: 'absolute', left: 0, bottom: -2, height: 44, borderRadius: 22, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingLeft: 13, backgroundColor: c.cell }, over]}>
         <Icon name={ICONS.search} size={15} color={c.text3} />
         <TextInput
           ref={field} accessibilityLabel="Search" placeholder="Merchant, amount or date" placeholderTextColor={c.text3} selectionColor={c.ink} value={search} onChangeText={onSearch} onBlur={() => { if (!search) toggle(false); }}

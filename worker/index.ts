@@ -1,4 +1,5 @@
-import { CategoryPatch, ImportRequest, txnId } from '../src/contract.ts';
+import { txnId } from '../src/contract.ts';
+import { CategoryPatch, ImportRequest } from '../src/schema.ts';
 import type { Account, ImportRecord, ImportResult, Snapshot, StoredTxn } from '../src/contract.ts';
 
 export type Env = { DB: D1Database; TOKEN_HASH?: string; DEV_ORIGIN?: string };

@@ -1,10 +1,10 @@
 import { router, usePathname } from 'expo-router';
-import { useState, type PropsWithChildren } from 'react';
+import { useState, type PropsWithChildren, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Flow } from '../analytics.ts';
 import { useData } from './data.tsx';
-import { monthYear } from './format.ts';
+import { day, localDate, monthYear } from './format.ts';
 import { EDGE, Icon, Message, Notice, PickSheet, Swap, T } from './kit.tsx';
 import { ICONS, useColors } from './theme.ts';
 
@@ -30,15 +30,14 @@ export function StatusVeil() {
   return <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: useSafeAreaInsets().top, backgroundColor: c.canvas, opacity: 0.92 }} />;
 }
 
-/** Top of a section: a large title that scrolls away, its month under it, and up to two buttons. */
-export function TopBar({ title, children, month }: PropsWithChildren<{ title: string; month?: boolean }>) {
+/** Top of a section, which scrolls away: a large title on the centre line, its month under it, and a button at either side. */
+export function TopBar({ title, children, left, month }: PropsWithChildren<{ title: string; left?: ReactNode; month?: boolean }>) {
   return (
-    <View style={{ marginTop: Platform.OS === 'web' ? 20 : 8, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-      <View style={{ flexShrink: 1 }}>
-        <Swap of={title}><T v="stat" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit>{title}</T></Swap>
-        {month && <MonthSwitcher under={title} />}
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{children}</View>
+    <View style={{ marginTop: Platform.OS === 'web' ? 20 : 8, minHeight: 40, alignItems: 'center', paddingHorizontal: 52 }}>
+      <Swap of={title}><T v="stat" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit style={{ textAlign: 'center' }}>{title}</T></Swap>
+      {month && <MonthSwitcher under={title} />}
+      <View style={{ position: 'absolute', left: 0, top: 0 }}>{left}</View>
+      <View style={{ position: 'absolute', right: 0, top: 0 }}>{children}</View>
     </View>
   );
 }
@@ -61,8 +60,9 @@ export function StaleNotice() {
   const { error, loadedAt, reload } = useData();
   if (!error) return null;
   const at = new Date(loadedAt);
+  const date = localDate(loadedAt);
   return (
-    <Notice icon={ICONS.offline} title={`Last updated at ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`} action={{ title: 'Try again', onPress: reload }}>
+    <Notice icon={ICONS.offline} title={`Last updated ${date === localDate() ? 'at' : `${day(date)},`} ${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`} action={{ title: 'Try again', onPress: reload }}>
       {error}
     </Notice>
   );
@@ -75,7 +75,7 @@ export function MonthSwitcher({ under }: { under: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${monthYear(month)}. Choose a month`} onPress={() => setOpen(true)} hitSlop={{ top: 8, bottom: 14, right: 20 }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', opacity: pressed ? 0.45 : 1 })}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${monthYear(month)}. Choose a month`} onPress={() => setOpen(true)} hitSlop={{ top: 8, bottom: 14, left: 24, right: 24 }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, opacity: pressed ? 0.45 : 1 })}>
         <T num color={c.text3}>{monthYear(month).replace(`${under} `, '')}</T>
         <Icon name={ICONS.menu} size={10} color={c.text3} />
       </Pressable>

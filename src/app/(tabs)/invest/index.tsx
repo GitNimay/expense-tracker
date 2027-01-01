@@ -5,7 +5,7 @@ import { addMonths, formatINR, investmentPlans, investmentsByMerchant, monthlyTr
 import { PixelBar, PixelColumns } from '../../../ui/charts.tsx';
 import { useData } from '../../../ui/data.tsx';
 import { day, monthName, monthShort, monthYear } from '../../../ui/format.ts';
-import { Card, Message, Money, Rolling, Row, T } from '../../../ui/kit.tsx';
+import { Card, Hero, Message, Money, Row, T } from '../../../ui/kit.tsx';
 import { DataState, Page, StaleNotice, StatusVeil, TopBar, useOpenTransactions } from '../../../ui/page.tsx';
 import { useColors, useTints } from '../../../ui/theme.ts';
 
@@ -75,18 +75,13 @@ function Month() {
   return (
     <>
       <StaleNotice />
-      <View style={{ marginTop: 28, marginBottom: 20 }} accessibilityLiveRegion="polite">
-        {/* Unknown is not ₹0. */}
-        {unknown ? <T v="title">{`No statement for ${name}`}</T> : (
-          <>
-            <Rolling paise={invested} color={c.invested} />
-            <T v="small" num color={c.text3}>
-              {inProgress ? `Invested ${throughDay > 1 ? '1 to ' : ''}${throughDay} ${monthShort(month)}` : `Invested in ${name}`}
-              {back ? <>, <T v="small" num color={c.in}>{`${formatINR(back, true)} came back`}</T></> : null}
-            </T>
-          </>
-        )}
-      </View>
+      {/* Unknown is not ₹0. */}
+      {unknown ? <T v="title" style={{ textAlign: 'center', marginVertical: 48 }}>{`No statement for ${name}`}</T> : (
+        <Hero paise={invested} color={c.invested}>
+          {inProgress ? `Invested ${throughDay > 1 ? '1 to ' : ''}${throughDay} ${monthShort(month)}` : `Invested in ${name}`}
+          {back ? <>, <T v="small" num color={c.in}>{`${formatINR(back, true)} came back`}</T></> : null}
+        </Hero>
+      )}
       {/* One month alone has nothing to be compared with. */}
       {columns.length > 1 && <PixelColumns stacks={columns} selected={month} onSelect={setMonth} />}
 
