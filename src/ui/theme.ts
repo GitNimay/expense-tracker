@@ -19,6 +19,8 @@ const dark: typeof light = {
 export const FONT = { light: 'Inter-Light', regular: 'Inter-Regular', medium: 'Inter-Medium' } as const;
 
 export type Colors = typeof light;
+/** Both, for showing the one that is not on. */
+export const PALETTE = { light, dark };
 export const useDark = () => useColorScheme() === 'dark';
 export const useColors = (): Colors => (useDark() ? dark : light);
 

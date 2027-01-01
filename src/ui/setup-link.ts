@@ -11,6 +11,13 @@ export function receiveSetupLink(params: URLSearchParams) {
 }
 export const setupLinkWaiting = () => waiting !== null;
 
+/** Not inside the hook: React Compiler 1.0 reads `waiting` again where its copy is used, and by then it is empty. */
+function take() {
+  const link = waiting;
+  waiting = null;
+  return link;
+}
+
 /** Hands the link over once, then forgets it. */
 export function useSetupLink(onLink: (c: Connection) => void, ready: boolean) {
   const [n, setN] = useState(0);
@@ -19,9 +26,7 @@ export function useSetupLink(onLink: (c: Connection) => void, ready: boolean) {
     return () => { notify = null; };
   }, []);
   useEffect(() => {
-    if (!waiting || !ready) return;
-    const link = waiting;
-    waiting = null;
-    onLink(link);
+    const link = ready && take();
+    if (link) onLink(link);
   }, [n, ready]);
 }
