@@ -40,7 +40,7 @@ appId: ${APP}
 - scrollUntilVisible: { element: 'Sign out' }
 - tapOn: 'Sign out'
 - waitForAnimationToEnd: { timeout: 2000 }
-- tapOn: { text: 'Sign out', index: 1, optional: true }
+- tapOn: { text: 'Sign out', rightOf: 'Cancel' }
 - extendedWaitUntil: { visible: 'Forgot password', timeout: 30000 }
 - tapOn: { text: 'Email', index: 1 }
 - eraseText: 40

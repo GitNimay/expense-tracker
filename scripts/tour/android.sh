@@ -37,7 +37,11 @@ front() { adb shell dumpsys window | grep -m1 mCurrentFocus || true; }
 for _ in $(seq 60); do front | grep -qiE 'biometric|credential|confirmlock' && break; sleep 1; done
 front; sleep 2
 adb exec-out screencap -p > "out/$mode-00-a-lock.png"
-adb shell input text 1234; adb shell input keyevent 66; sleep 2
+# A slow emulator loses what is typed before its keyboard is up.
+for _ in 1 2 3 4 5; do
+  front | grep -qF "$id" && break
+  adb shell input text 1234; adb shell input keyevent 66; sleep 8
+done
 front; adb exec-out screencap -p > "out/$mode-00-a2-unlocked.png"
 cd out
 ../scripts/tour/walk.sh "$mode" "$id" || { failed=1; adb exec-out screencap -p > "$mode-fail.png"; }
