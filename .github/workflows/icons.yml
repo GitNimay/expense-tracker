@@ -1,0 +1,44 @@
+# TEMPORARY, only on the branch android-look: a picture of every SF Symbol the app uses.
+name: Icons
+on: { push: { branches: [android-look], paths: [scripts/tour/icons.tsx, .github/workflows/icons.yml] } }
+permissions: { contents: read }
+concurrency: { group: icons, cancel-in-progress: true }
+env: { EXPO_NO_TELEMETRY: 1, GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, package-manager-cache: false }
+      - run: npm ci
+      - run: |
+          npx fingerprint fingerprint:generate --platform ios | jq -r .hash
+          mkdir -p js
+          npx expo export:embed --platform ios --dev false --entry-file "$PWD/scripts/tour/icons.tsx" --bundle-output ios.js --assets-dest js
+          node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -emit-binary -O -w -out js/main ios.js
+      - uses: actions/upload-artifact@v7
+        with: { name: icons-js, path: js, retention-days: 3 }
+  ios:
+    needs: code
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: icons-js, path: js }
+      - run: |
+          export DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer
+          gh release download shell-068fcf4f4536-xcode26.6 -p iphonesimulator.zip
+          unzip -q iphonesimulator.zip
+          app=$(ls -d Payload/*.app)
+          cp -R js/. "$app/"; mv "$app/main" "$app/main.jsbundle"
+          codesign -f -s - --preserve-metadata=entitlements,identifier "$app"
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$sim" -b > /dev/null
+          xcrun simctl install "$sim" "$app"
+          xcrun simctl launch "$sim" com.personal.expensetracker
+          sleep 15; xcrun simctl io "$sim" screenshot icons.png
+      - uses: actions/upload-artifact@v7
+        with: { name: icons, path: icons.png, retention-days: 3 }
