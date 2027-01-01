@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "ExpenseTracking",
+    "slug": "ExpenseTracking",
+    "scheme": "expensetracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "web"],
+    "ios": {
+      "bundleIdentifier": "com.personal.expensetracker",
+      "supportsTablet": false,
+      "config": { "usesNonExemptEncryption": false }
+    },
+    "web": { "favicon": "./assets/favicon.png", "output": "single" },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      ["expo-local-authentication", { "faceIDPermission": "Unlock your expense history with Face ID." }]
+    ]
+  }
+}

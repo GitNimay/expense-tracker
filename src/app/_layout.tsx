@@ -1,0 +1,42 @@
+import { router, Stack, ThemeProvider } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { View } from 'react-native';
+import { DataProvider, useData } from '../ui/data.tsx';
+import { LockGate } from '../ui/lock.tsx';
+import { setupLinkWaiting } from '../ui/setup-link.ts';
+import { useColors, useNavTheme } from '../ui/theme.ts';
+
+export default function RootLayout() {
+  return (
+    <ThemeProvider value={useNavTheme()}>
+      <StatusBar style="auto" />
+      <LockGate>
+        <DataProvider>
+          <Screens />
+        </DataProvider>
+      </LockGate>
+    </ThemeProvider>
+  );
+}
+
+function Screens() {
+  const c = useColors();
+  const { connection } = useData();
+  const ready = connection !== undefined;
+  // A pairing link opened while the app was locked had no screen to go to until now.
+  useEffect(() => {
+    if (ready && setupLinkWaiting()) router.navigate('/setup');
+  }, [ready]);
+
+  if (!ready) return <View style={{ flex: 1, backgroundColor: c.canvas }} />;
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={!!connection} redirectTo="setup">
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="import" options={{ presentation: 'modal', gestureEnabled: false }} />
+      </Stack.Protected>
+      <Stack.Screen name="setup" options={{ presentation: connection ? 'modal' : 'card' }} />
+    </Stack>
+  );
+}

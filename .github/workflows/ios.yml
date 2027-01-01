@@ -1,0 +1,80 @@
+# Run by hand: Actions > iOS build > Run workflow. Produces an unsigned .ipa to sideload with a free Apple ID,
+# and a screenshot showing that a simulator build starts.
+# macOS minutes count 10x on GitHub Free, so checks run on Linux first and one macOS job does both builds.
+name: iOS build
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: ios
+  cancel-in-progress: true
+env:
+  EXPO_NO_TELEMETRY: 1
+  WRANGLER_SEND_METRICS: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  build:
+    needs: check
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      # Expo SDK 58 needs Xcode 26.4 or newer.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx expo prebuild -p ios
+
+      - name: Build for iPhone, unsigned
+        run: |
+          workspace=$(ls -d ios/*.xcworkspace)
+          xcodebuild -quiet -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" \
+            -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/*.app out/Payload/
+          (cd out && zip -qry ExpenseTracker-unsigned.ipa Payload && rm -r Payload)
+      - uses: actions/upload-artifact@v7
+        with: { name: ipa, path: out/ExpenseTracker-unsigned.ipa, retention-days: 3, if-no-files-found: error }
+
+      # Left signed "to run locally": without that the simulator refuses Keychain access.
+      - name: Build for the simulator
+        run: |
+          workspace=$(ls -d ios/*.xcworkspace)
+          xcodebuild -quiet -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" \
+            -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64
+          ditto -c -k --keepParent build/Build/Products/Release-iphonesimulator/*.app out/simulator-app.zip
+      - name: Launch in the simulator
+        timeout-minutes: 8
+        run: |
+          app=$(ls -d build/Build/Products/Release-iphonesimulator/*.app)
+          id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$sim" -b
+          xcrun simctl install "$sim" "$app"
+          pid=$(xcrun simctl launch "$sim" "$id" | awk '{print $NF}')
+          sleep 20
+          xcrun simctl io "$sim" screenshot out/launch.png
+          kill -0 "$pid" # fails if the app crashed
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: simulator
+          path: |
+            out/simulator-app.zip
+            out/launch.png
+          retention-days: 3
