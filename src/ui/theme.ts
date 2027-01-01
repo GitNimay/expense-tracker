@@ -38,7 +38,7 @@ export const ICONS = {
   add: icon('plus', 'add'), back: icon('chevron.left', 'chevron_left'), next: icon('chevron.right', 'chevron_right'), close: icon('xmark', 'close'),
   menu: icon('chevron.down', 'keyboard_arrow_down'), check: icon('checkmark', 'check'), search: icon('magnifyingglass', 'search'), settings: icon('gearshape.fill', 'settings'),
   warn: icon('exclamationmark.triangle.fill', 'warning'), offline: icon('wifi.slash', 'wifi_off'), lock: icon('lock.fill', 'lock'), file: icon('doc.text.fill', 'description'),
-  home: icon('circle.hexagongrid.fill', 'home'), spending: icon('chart.bar.fill', 'bar_chart'), invest: icon('chart.line.uptrend.xyaxis', 'trending_up'), activity: icon('list.bullet', 'list'),
+  home: icon('circle.hexagongrid.fill', 'home'), dashboard: icon('square.grid.2x2.fill', 'dashboard'), spending: icon('chart.bar.fill', 'bar_chart'), invest: icon('chart.line.uptrend.xyaxis', 'trending_up'), activity: icon('list.bullet', 'list'),
   up: icon('arrow.up', 'arrow_upward'), down: icon('arrow.down', 'arrow_downward'), apart: icon('arrow.up.arrow.down', 'swap_vert'),
   in: icon('arrow.down.left', 'south_west'), out: icon('arrow.up.right', 'north_east'), moved: icon('arrow.left.arrow.right', 'swap_horiz'), repeat: icon('repeat', 'repeat'), more: icon('ellipsis', 'more_horiz'),
   bank: icon('building.columns.fill', 'account_balance'), phone: icon('iphone', 'smartphone'), cloud: icon('cloud.fill', 'cloud'), link: icon('link', 'link'), export: icon('square.and.arrow.up', 'ios_share'), trash: icon('trash.fill', 'delete'),

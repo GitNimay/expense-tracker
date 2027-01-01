@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import { router, Stack } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useState, type PropsWithChildren } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { local, type Look } from '../../../local.ts';
 import { accountName, errorText, useData } from '../../../ui/data.tsx';
 import { host, localDate, plural } from '../../../ui/format.ts';
@@ -13,6 +13,7 @@ import { LookCard } from '../../../ui/look-card.tsx';
 import { setLook } from '../../../ui/look.ts';
 import { Page } from '../../../ui/page.tsx';
 import { setReminder, useReminder } from '../../../ui/reminder';
+import { Alert, PHONE, Scroll, Sheet, Toggle, useSheetTop } from '../../../ui/system';
 import { ICONS, useColors } from '../../../ui/theme.ts';
 import { WhereItLives } from '../../../ui/where.tsx';
 
@@ -49,7 +50,7 @@ export default function Settings() {
   const askName = (id: string) => {
     const save = (name?: string | null) => rename(id, name ?? '');
     if (Platform.OS === 'web') return save(window.prompt('Account name', names[id])); // Alert.prompt is iOS only
-    Alert.prompt('Account name', 'Kept on this iPhone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Save', onPress: save }], 'plain-text', names[id]);
+    Alert.prompt('Account name', `Kept on this ${PHONE}.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Save', onPress: save }], 'plain-text', names[id]);
   };
 
   const counts = (id: string) => plural(snapshot!.txns.filter((t) => t.accountId === id).length, 'transaction');
@@ -78,8 +79,8 @@ export default function Settings() {
 
         <Group title="Reminder">
           <Row
-            first tile={<Tile icon={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} />} title="Month end" facts={[reminder.denied ? 'Notifications are off in iOS Settings' : 'Last day, 7 pm']}
-            label={`Month-end reminder, ${reminder.on ? 'on' : 'off'}`} hint={reminder.on ? 'Turns it off' : 'Turns it on'} onPress={remind} end={<Switch value={reminder.on} onValueChange={remind} />}
+            first tile={<Tile icon={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} />} title="Month end" facts={[reminder.denied ? `Notifications are off in ${PHONE === 'iPhone' ? 'iOS ' : ''}Settings` : 'Last day, 7 pm']}
+            label={`Month-end reminder, ${reminder.on ? 'on' : 'off'}`} hint={reminder.on ? 'Turns it off' : 'Turns it on'} onPress={remind} end={<Toggle value={reminder.on} onValueChange={remind} />}
           />
         </Group>
 
@@ -93,12 +94,10 @@ export default function Settings() {
         <View style={{ marginTop: 44, alignItems: 'center' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
         {erasing && <Erase onClose={() => setErasing(false)} />}
         {privacy && (
-          <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPrivacy(false)} allowSwipeDismissal>
-            <View style={{ flex: 1, backgroundColor: c.canvas }}>
-              <SheetHeader title="Privacy" note="What is stored where" close="Done" onClose={() => setPrivacy(false)} />
-              <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}><WhereItLives /></ScrollView>
-            </View>
-          </Modal>
+          <Sheet onClose={() => setPrivacy(false)}>
+            <SheetHeader title="Privacy" note="What is stored where" close="Done" onClose={() => setPrivacy(false)} />
+            <Scroll contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}><WhereItLives /></Scroll>
+          </Sheet>
         )}
       </Page>
     </>
@@ -119,7 +118,6 @@ function Group({ title, children }: PropsWithChildren<{ title: string }>) {
 const WORD = 'ERASE';
 
 function Erase({ onClose }: { onClose: () => void }) {
-  const c = useColors();
   const { snapshot, eraseAll, forget } = useData();
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -137,10 +135,10 @@ function Erase({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal={!busy}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
-        <SheetHeader title="Erase everything" note="Server and this iPhone. Cloudflare keeps a recovery copy for 7 days." onClose={onClose} />
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+    <Sheet onClose={onClose} locked={busy}>
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={useSheetTop()} style={{ flex: 1 }}>
+        <SheetHeader title="Erase everything" note={`Server and this ${PHONE}. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
+        <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           {snapshot && <Stats items={[{ value: String(snapshot.txns.length), label: 'Transactions' }, { value: String(snapshot.accounts.length), label: 'Accounts' }]} />}
           <View style={{ marginTop: 20, marginBottom: 12 }}>
             <Field label={`Type ${WORD} to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="characters" />
@@ -148,12 +146,12 @@ function Erase({ onClose }: { onClose: () => void }) {
           <View style={{ alignItems: 'center' }}><Button kind="danger" title="Erase everything" busy={busy} disabled={typed.trim().toUpperCase() !== WORD} onPress={erase} /></View>
           {problem && (
             <Notice bad title="Erase did not finish" action={{
-              title: 'Clear only this iPhone',
-              onPress: () => confirm('Clear only this iPhone?', 'Your server keeps its data.', 'Clear', async () => { await forget(); await setReminder(false); router.replace('/setup'); }),
+              title: `Clear only this ${PHONE}`,
+              onPress: () => confirm(`Clear only this ${PHONE}?`, 'Your server keeps its data.', 'Clear', async () => { await forget(); await setReminder(false); router.replace('/setup'); }),
             }}>{problem}</Notice>
           )}
-        </ScrollView>
+        </Scroll>
       </KeyboardAvoidingView>
-    </Modal>
+    </Sheet>
   );
 }

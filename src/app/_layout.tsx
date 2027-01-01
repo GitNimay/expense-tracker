@@ -9,6 +9,7 @@ import '../ui/look.ts';
 import { LockGate, useSettled } from '../ui/lock.tsx';
 import { useMonthEndReminder } from '../ui/reminder';
 import { setupLinkWaiting } from '../ui/setup-link.ts';
+import { ROUTE_SHEET, Stage } from '../ui/system';
 import { useColors, useDark, useNavTheme } from '../ui/theme.ts';
 
 export default function RootLayout() {
@@ -18,7 +19,7 @@ export default function RootLayout() {
       <StatusBar style="auto" />
       <LockGate>
         <DataProvider>
-          <Screens />
+          <Stage><Screens /></Stage>
         </DataProvider>
       </LockGate>
     </ThemeProvider>
@@ -44,9 +45,9 @@ function Screens() {
     <Stack screenOptions={{ headerShown: false, statusBarStyle: dark ? 'light' : 'dark' }}>
       <Stack.Protected guard={!!connection} redirectTo="setup">
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="import" options={{ presentation: 'modal', gestureEnabled: false }} />
+        <Stack.Screen name="import" options={{ ...ROUTE_SHEET, gestureEnabled: false }} />
       </Stack.Protected>
-      <Stack.Screen name="setup" options={{ presentation: connection ? 'modal' : 'card' }} />
+      <Stack.Screen name="setup" options={connection ? ROUTE_SHEET : { presentation: 'card' }} />
     </Stack>
   );
 }

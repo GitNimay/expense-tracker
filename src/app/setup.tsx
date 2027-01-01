@@ -1,12 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorText, useData } from '../ui/data.tsx';
 import { host } from '../ui/format.ts';
 import { Button, EDGE, Field, Notice, SheetHeader, T, Tile } from '../ui/kit.tsx';
 import { confirm } from '../ui/lock.tsx';
 import { receiveSetupLink, useSetupLink } from '../ui/setup-link.ts';
+import { PHONE, RouteSheet, Scroll, useSheetTop } from '../ui/system';
 import { ICONS, useColors } from '../ui/theme.ts';
 
 export default function Setup() {
@@ -53,10 +54,12 @@ export default function Setup() {
     confirm('Replace your connection?', `${host(address)} instead of ${host(connection.url)}. Nothing is deleted.`, 'Replace', save);
   };
 
-  return (
-    <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, backgroundColor: c.canvas, paddingTop: connection ? 0 : insets.top }}>
-      {connection && <SheetHeader title="Connect again" note={`Now using ${host(connection.url)}`} onClose={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: insets.bottom + 32 }}>
+  const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  const below = useSheetTop();
+  const page = (
+    <KeyboardAvoidingView behavior="padding" enabled={Platform.OS !== 'web'} keyboardVerticalOffset={connection ? below : 0} style={{ flex: 1, backgroundColor: c.canvas, paddingTop: connection ? 0 : insets.top }}>
+      {connection && <SheetHeader title="Connect again" note={`Now using ${host(connection.url)}`} onClose={leave} />}
+      <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: insets.bottom + 32 }}>
         {!connection && (
           <View style={{ alignItems: 'center', gap: 6, paddingTop: 56, paddingBottom: 12 }}>
             <View style={{ marginBottom: 12 }}><Tile icon={ICONS.link} size={72} /></View>
@@ -70,8 +73,9 @@ export default function Setup() {
           {problem && <Notice bad title={problem} />}
           <View style={{ marginTop: 8 }}><Button kind="main" title={busy ? 'Testing' : 'Connect'} busy={busy} disabled={!url.trim() || !token.trim()} onPress={submit} /></View>
         </View>
-        <T v="small" color={c.text3} style={{ textAlign: 'center' }}>Merchants and account numbers never leave this iPhone.</T>
-      </ScrollView>
+        <T v="small" color={c.text3} style={{ textAlign: 'center' }}>Merchants and account numbers never leave this {PHONE}.</T>
+      </Scroll>
     </KeyboardAvoidingView>
   );
+  return connection ? <RouteSheet onClose={leave}>{page}</RouteSheet> : page;
 }

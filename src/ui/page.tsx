@@ -1,15 +1,16 @@
 import { router, usePathname } from 'expo-router';
 import { useState, type PropsWithChildren, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Flow } from '../analytics.ts';
 import { useData } from './data.tsx';
 import { day, localDate, monthYear } from './format.ts';
 import { EDGE, Icon, Message, Notice, PickSheet, Swap, T } from './kit.tsx';
+import { Refresh, Spinner, TABS_ROOM, useClockRoom } from './system';
 import { ICONS, useColors } from './theme.ts';
 
 /** Padding every scrolling screen shares. */
-export const PAGE = { paddingHorizontal: EDGE, paddingBottom: 40 } as const;
+export const PAGE = { paddingHorizontal: EDGE, paddingBottom: 40 + TABS_ROOM } as const;
 
 /** Scrolling screen with pull to refresh. */
 export function Page({ children }: PropsWithChildren) {
@@ -18,7 +19,7 @@ export function Page({ children }: PropsWithChildren) {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={PAGE} style={{ backgroundColor: c.canvas }}
-      refreshControl={<RefreshControl refreshing={loading && !!snapshot} onRefresh={() => void reload()} tintColor={c.text3} />}>
+      refreshControl={<Refresh refreshing={loading && !!snapshot} onRefresh={() => void reload()} tintColor={c.text3} />}>
       {children}
     </ScrollView>
   );
@@ -33,7 +34,7 @@ export function StatusVeil() {
 /** Top of a section, which scrolls away: a large title on the centre line, its month under it, and a button at either side. */
 export function TopBar({ title, children, left, month }: PropsWithChildren<{ title: string; left?: ReactNode; month?: boolean }>) {
   return (
-    <View style={{ marginTop: Platform.OS === 'web' ? 20 : 8, minHeight: 40, alignItems: 'center', paddingHorizontal: 52 }}>
+    <View style={{ marginTop: (Platform.OS === 'web' ? 20 : 8) + useClockRoom(), minHeight: 40, alignItems: 'center', paddingHorizontal: 52 }}>
       <Swap of={title}><T v="stat" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit style={{ textAlign: 'center' }}>{title}</T></Swap>
       {month && <MonthSwitcher under={title} />}
       <View style={{ position: 'absolute', left: 0, top: 0 }}>{left}</View>
@@ -50,7 +51,7 @@ export function DataState() {
   if (error && !loading) return <Message title="Could not load" action={{ title: 'Try again', onPress: reload }}>{error}</Message>;
   return (
     <View accessible accessibilityLabel="Loading" accessibilityState={{ busy: true }} style={{ paddingTop: 120, alignItems: 'center' }}>
-      <ActivityIndicator color={c.text3} />
+      <Spinner color={c.text3} />
     </View>
   );
 }

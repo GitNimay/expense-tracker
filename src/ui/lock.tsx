@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/immutability -- shared values are made to be written */
 import * as LocalAuthentication from 'expo-local-authentication';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { Alert, AppState, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { Easing, ReduceMotion, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { FullWindowOverlay } from 'react-native-screens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { Glow } from './glow';
 import { soft } from './haptics.ts';
 import { Button, EDGE, T, Tile } from './kit.tsx';
+import { Alert } from './system';
 import { ICONS, useColors } from './theme.ts';
 
 const RELOCK_MS = 60_000;

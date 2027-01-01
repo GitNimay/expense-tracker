@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Pressable, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { flowOf, formatINR, totals, type Flow } from '../../../analytics.ts';
 import { CATEGORIES } from '../../../contract.ts';
@@ -8,6 +8,7 @@ import { accountName, useData } from '../../../ui/data.tsx';
 import { dayLong, monthYear } from '../../../ui/format.ts';
 import { Button, CategoryTile, Chips, EDGE, Icon, IconButton, Message, PickSheet, Row, SheetHeader, T } from '../../../ui/kit.tsx';
 import { DataState, Page, StaleNotice, StatusVeil, TopBar } from '../../../ui/page.tsx';
+import { Scroll, Sheet } from '../../../ui/system';
 import { FONT, ICONS, useColors, useTints } from '../../../ui/theme.ts';
 import { TxnList } from '../../../ui/txns.tsx';
 
@@ -98,21 +99,19 @@ export default function Activity() {
       />
       <StatusVeil />
       {filtering && (
-        <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setFiltering(false)} allowSwipeDismissal>
-          <View style={{ flex: 1, backgroundColor: c.canvas }}>
-            <SheetHeader title="Filter" close="Done" onClose={() => setFiltering(false)} />
-            <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
-              {keys.map((key, i) => <Row key={key} first={i === 0} title={choices[key].title} value={picked(key) ?? 'All'} opens onPress={() => setChoosing(key)} />)}
-              {active.length > 0 && <View style={{ marginTop: 20, alignItems: 'center' }}><Button title="Clear" onPress={() => setFilters({ ...NONE, flow: filters.flow })} /></View>}
-            </ScrollView>
-          </View>
+        <Sheet onClose={() => setFiltering(false)}>
+          <SheetHeader title="Filter" close="Done" onClose={() => setFiltering(false)} />
+          <Scroll contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+            {keys.map((key, i) => <Row key={key} first={i === 0} title={choices[key].title} value={picked(key) ?? 'All'} opens onPress={() => setChoosing(key)} />)}
+            {active.length > 0 && <View style={{ marginTop: 20, alignItems: 'center' }}><Button title="Clear" onPress={() => setFilters({ ...NONE, flow: filters.flow })} /></View>}
+          </Scroll>
           {choosing && (
             <PickSheet<string | null>
               title={choices[choosing].title} options={[{ value: null, label: choices[choosing].all }, ...choices[choosing].options]}
               selected={filters[choosing]} onPick={(v) => setFilters({ ...filters, [choosing]: v })} onClose={() => setChoosing(null)}
             />
           )}
-        </Modal>
+        </Sheet>
       )}
     </>
   );
@@ -150,7 +149,7 @@ function Top({ search, onSearch }: { search: string; onSearch: (v: string) => vo
         <Icon name={ICONS.search} size={15} color={c.text3} />
         <TextInput
           ref={field} accessibilityLabel="Search" placeholder="Merchant, amount or date" placeholderTextColor={c.text3} selectionColor={c.ink} value={search} onChangeText={onSearch} onBlur={() => { if (!search) toggle(false); }}
-          autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={{ flex: 1, minWidth: 0, height: 44, paddingHorizontal: 10, fontFamily: FONT.regular, fontSize: 15, color: c.ink }}
+          autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={{ flex: 1, minWidth: 0, height: 44, paddingHorizontal: 10, fontFamily: FONT.regular, fontSize: 15, includeFontPadding: false, color: c.ink }}
         />
         <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={() => toggle(false)} style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
           <Icon name={ICONS.close} size={13} color={c.text2} />

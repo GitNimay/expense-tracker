@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -19,6 +19,7 @@ import { day, dayLong, plural } from '../ui/format.ts';
 import { success, warning } from '../ui/haptics.ts';
 import { Button, Card, EDGE, Field, Icon, IconButton, ListItem, ListTop, Money, Notice, Rolling, Row, SheetHeader, Stats, T, Tile } from '../ui/kit.tsx';
 import { confirm } from '../ui/lock.tsx';
+import { List, PHONE, RouteSheet, Scroll, Spinner, useSheetTop } from '../ui/system';
 import { ICONS, useColors } from '../ui/theme.ts';
 import { CategorySheet, TxnRow } from '../ui/txns.tsx';
 
@@ -54,6 +55,7 @@ const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
 export default function Import() {
   const c = useColors();
   const insets = useSafeAreaInsets();
+  const below = useSheetTop();
   const { snapshot, names, last4, reload, saveImport, undoImport } = useData();
   const [step, setStep] = useState<Step>({ at: 'start' });
   const [statement, setStatement] = useState<ParsedStatement | null>(null);
@@ -87,7 +89,7 @@ export default function Import() {
       if (!open.current) return discard();
       await read();
     } catch {
-      setStep({ at: 'start', problem: 'Could not open that file. Download it to this iPhone first.' });
+      setStep({ at: 'start', problem: `Could not open that file. Download it to this ${PHONE} first.` });
     }
   };
 
@@ -198,14 +200,14 @@ export default function Import() {
           <Scene
             top={step.problem && <Notice bad title="Not imported">{step.problem}</Notice>} picture={<Tile icon={ICONS.file} size={72} />}
             title="Choose a statement" foot={<Button kind="main" title="Choose file" onPress={pick} />}>
-            <T v="body" color={c.text3} style={{ textAlign: 'center' }}>PDF or CSV. Read on this iPhone, never uploaded.</T>
+            <T v="body" color={c.text3} style={{ textAlign: 'center' }}>PDF or CSV. Read on this {PHONE}, never uploaded.</T>
           </Scene>
         );
       case 'reading':
         return (
           <Scene>
             <Animated.View entering={FadeIn.duration(400)} accessible accessibilityLiveRegion="polite" accessibilityLabel="Reading your statement" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <ActivityIndicator size="small" color={c.ink} />
+              <Spinner size="small" color={c.ink} />
               <T>Reading your statement</T>
             </Animated.View>
           </Scene>
@@ -248,7 +250,7 @@ export default function Import() {
         const sum = sumOf(st.txns);
         return (
           <Animated.View entering={FadeIn.delay(250).duration(500)} style={{ flex: 1 }}>
-            <FlatList
+            <List
               data={st.txns} keyExtractor={(t) => txnId('', t)} contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 24 }} initialNumToRender={16}
               ListHeaderComponent={
                 <>
@@ -278,14 +280,16 @@ export default function Import() {
   };
 
   const title = { start: '', reading: '', password: 'Locked PDF', review: known ? accountName(known, { names, last4 }) : `${statement?.bank === 'Other' ? 'New account' : statement?.bank}${statement?.last4 ? `\u00a0••••\u00a0${statement.last4}` : ''}`, account: candidates.length ? 'Which account?' : 'New account', done: '' }[step.at];
-  const note = { start: undefined, reading: undefined, password: 'The password is used once, never saved.', review: statement ? `${dayLong(statement.periodStart)} to ${dayLong(statement.periodEnd)}` : undefined, account: statement?.last4 ? `Ends in ${statement.last4}. Remembered on this iPhone.` : 'No account number found in this statement.', done: undefined }[step.at];
+  const note = { start: undefined, reading: undefined, password: 'The password is used once, never saved.', review: statement ? `${dayLong(statement.periodStart)} to ${dayLong(statement.periodEnd)}` : undefined, account: statement?.last4 ? `Ends in ${statement.last4}. Remembered on this ${PHONE}.` : 'No account number found in this statement.', done: undefined }[step.at];
   return (
-    <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, backgroundColor: c.canvas }}>
+    <RouteSheet onClose={close} locked>
+    <KeyboardAvoidingView behavior="padding" enabled={Platform.OS !== 'web'} keyboardVerticalOffset={below} style={{ flex: 1, backgroundColor: c.canvas }}>
       <Aura phase={step.at === 'reading' ? 'rise' : statement ? 'leave' : 'off'} />
       {step.at === 'start' || step.at === 'reading' ? <View style={{ alignItems: 'flex-end', paddingHorizontal: EDGE, paddingTop: 20 }}><IconButton icon={ICONS.close} label="Cancel" onPress={close} size={36} /></View>
         : step.at !== 'done' && <SheetHeader title={title} note={note} onClose={close} />}
       {body()}
     </KeyboardAvoidingView>
+    </RouteSheet>
   );
 }
 
@@ -293,7 +297,7 @@ export default function Import() {
 function Scene({ top, picture, title, children, foot }: PropsWithChildren<{ top?: ReactNode; picture?: ReactNode; title?: string; foot?: ReactNode }>) {
   const insets = useSafeAreaInsets();
   return (
-    <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: EDGE, paddingBottom: insets.bottom + 12 }}>
+    <Scroll contentContainerStyle={{ flexGrow: 1, paddingHorizontal: EDGE, paddingBottom: insets.bottom + 12 }}>
       {top}
       <Animated.View entering={FadeIn.duration(300)} style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 32 }}>
         {picture && <View style={{ marginBottom: 12 }}>{picture}</View>}
@@ -301,7 +305,7 @@ function Scene({ top, picture, title, children, foot }: PropsWithChildren<{ top?
         {children}
       </Animated.View>
       {foot}
-    </ScrollView>
+    </Scroll>
   );
 }
 
@@ -370,13 +374,13 @@ function Password({ wrong, onSubmit }: { wrong: boolean; onSubmit: (password: st
     onSubmit(once);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingTop: 12, gap: 20 }}>
+    <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingTop: 12, gap: 20 }}>
       <Field
         label="Statement password" error={wrong && !password ? 'Wrong password. Try again.' : null} value={password} onChangeText={setPassword} secureTextEntry autoFocus
         autoCapitalize="none" autoComplete="off" textContentType="none" returnKeyType="go" onSubmitEditing={submit}
       />
       <Button kind="main" title="Open" disabled={!password} onPress={submit} />
-    </ScrollView>
+    </Scroll>
   );
 }
 
@@ -393,7 +397,7 @@ function ChooseAccount({ statement, accounts, saving, problem, onSave }: {
     onSave(accounts.find((a) => a.id === choice) ?? { id, bank }, unnamed ? name.trim() : undefined);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+    <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
       {accounts.length > 0 && (
         <Card>
           {[...accounts.map((a) => ({ value: a.id, label: names[a.id] ?? bankName(a), fact: plural(snapshot!.txns.filter((t) => t.accountId === a.id).length, 'transaction') })), { value: NEW, label: 'New account', fact: undefined }].map((o, i) => (
@@ -408,6 +412,6 @@ function ChooseAccount({ statement, accounts, saving, problem, onSave }: {
       )}
       {problem && <Notice bad title="Not saved">{problem}</Notice>}
       <View style={{ marginTop: 20 }}><Button kind="main" title={`Save ${plural(statement.txns.length, 'transaction')}`} busy={saving} disabled={!choice} onPress={save} /></View>
-    </ScrollView>
+    </Scroll>
   );
 }
