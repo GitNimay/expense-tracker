@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getPlatformProxy } from 'wrangler';
-import { txnId } from '../src/contract.ts';
+import { CATEGORIES, txnId } from '../src/contract.ts';
 import type { ImportRequest, ImportResult, Snapshot, Txn } from '../src/contract.ts';
 
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -22,11 +22,30 @@ const proxy = await getPlatformProxy<{ DB: any }>({
 const db = proxy.env.DB;
 after(() => proxy.dispose());
 
+const TABLES = { accounts: 'id', imports: 'id', transactions: 'id', import_rows: 'import_id, txn_id' };
+const contents = async (suffix: string) => Object.fromEntries(await Promise.all(Object.entries(TABLES)
+  .map(async ([table, key]) => [table, (await db.prepare(`SELECT * FROM ${table}${suffix} ORDER BY ${key}`).all()).results])));
+let migrated: { before: object; old: object; copied: object };
 before(async () => {
-  const sql = readFileSync(path('../worker/migrations/0001_init.sql'), 'utf8').replace(/^--.*$/gm, '');
-  await db.batch(sql.split(';').filter((s) => s.trim()).map((s) => db.prepare(s)));
+  const migrate = (name: string) => {
+    const sql = readFileSync(path(`../worker/migrations/${name}.sql`), 'utf8').replace(/^--.*$/gm, '');
+    return db.batch(sql.split(';').filter((s) => s.trim()).map((s) => db.prepare(s)));
+  };
+  await migrate('0001_init');
+  // History from before the second migration: two statements that share a payment.
+  const [a, x, y] = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const row = (day: number, category: string) => db.prepare("INSERT INTO transactions VALUES (?1 || '|' || ?2 || '|100|debit|0', ?1, ?2, 100, 'debit', ?3, 0)").bind(a, `2026-01-0${day}`, category);
+  const link = (id: string, day: number) => db.prepare('INSERT INTO import_rows VALUES (?, ?)').bind(id, `${a}|2026-01-0${day}|100|debit|0`);
+  await db.batch([
+    db.prepare("INSERT INTO accounts VALUES (?, 'HDFC')").bind(a),
+    ...[x, y].map((id) => db.prepare("INSERT INTO imports VALUES (?, ?, '2026-01-01', '2026-01-31', 1, '2026-02-01T00:00:00.000Z')").bind(id, a)),
+    row(1, 'Food'), row(2, 'Other'), row(3, 'Transfers'), link(x, 1), link(x, 2), link(y, 2), link(y, 3),
+  ]);
+  const old = await contents('');
+  await migrate('0002_categories');
+  migrated = { before: old, old: await contents(''), copied: await contents('_v2') };
 });
-beforeEach(() => db.prepare('DELETE FROM accounts').run());
+beforeEach(() => db.batch([db.prepare('DELETE FROM accounts_v2'), db.prepare('DELETE FROM accounts')]));
 
 const raw = (method: string, url: string, init: RequestInit = {}, env: object = {}) =>
   worker.fetch(
@@ -48,6 +67,31 @@ const txn = (day: number, over: Partial<Txn> = {}): Txn => ({
 });
 const request = (txns: Txn[], over: Partial<ImportRequest> = {}): ImportRequest => ({
   account, periodStart: '2026-01-01', periodEnd: '2026-01-31', reconciled: true, txns, ...over,
+});
+
+test('the second migration copies every row and leaves the old tables as they were', () => {
+  assert.deepEqual(migrated.old, migrated.before);
+  assert.deepEqual(migrated.copied, migrated.before);
+  assert.deepEqual(Object.values(migrated.copied).map((rows) => rows.length), [1, 2, 3, 4]);
+});
+
+test('many categories change together or not at all', async () => {
+  await importOk(request([txn(1), txn(2), txn(3)]));
+  const change = (day: number, category: string) => ({ id: txnId(account.id, txn(day)), category });
+  const categories = async () => (await snapshot()).txns.map((t) => t.category).reverse();
+  assert.equal((await send('PATCH', '/transactions', { changes: [change(1, 'Card bills'), change(2, 'People'), { id: 'gone', category: 'Food' }] })).status, 204);
+  assert.deepEqual(await categories(), ['Card bills', 'People', 'Food']);
+  for (const bad of [{ changes: [] }, { changes: [change(1, 'Rent'), change(2, 'Ravi')] }, { changes: [{ ...change(1, 'Rent'), merchant: 'x' }] }, { changes: [change(1, 'Rent')], note: 'x' }, { ...change(1, 'Rent'), changes: [change(1, 'Rent')] }, { changes: Array(3001).fill(change(1, 'Rent')) }])
+    assert.equal((await send('PATCH', '/transactions', bad)).status, 400);
+  assert.deepEqual(await categories(), ['Card bills', 'People', 'Food']);
+});
+
+test('every category can be stored, and erasing also empties the tables from before the migration', async () => {
+  await importOk(request(CATEGORIES.map((category, i) => txn(i + 1, { category }))));
+  assert.deepEqual((await snapshot()).txns.map((t) => t.category).reverse(), [...CATEGORIES]);
+  await db.prepare("INSERT INTO accounts VALUES (?, 'HDFC')").bind(account.id).run();
+  assert.equal((await send('DELETE', '/data')).status, 204);
+  for (const suffix of ['', '_v2']) assert.deepEqual(await contents(suffix), { accounts: [], imports: [], transactions: [], import_rows: [] });
 });
 
 test('rejects a missing or wrong token before anything else, and fails closed without the secret', async () => {
@@ -175,7 +219,7 @@ test('a clean import whose rows were all known still protects them', async () =>
 });
 
 test('a failure part-way stores nothing and reveals nothing', async () => {
-  await db.prepare(`CREATE TRIGGER boom BEFORE INSERT ON transactions WHEN NEW.amount_paise = 300
+  await db.prepare(`CREATE TRIGGER boom BEFORE INSERT ON transactions_v2 WHEN NEW.amount_paise = 300
     BEGIN SELECT RAISE(ABORT, 'secret detail'); END`).run();
   try {
     const res = await send('POST', '/imports', request([txn(1), txn(2), txn(3)]));
@@ -217,13 +261,13 @@ test('stops reading an oversized body, with or without Content-Length', async ()
 
 test('the database has no free-text column', async () => {
   const { results } = await db.prepare(`SELECT m.name || '.' || c.name AS col FROM sqlite_master m, pragma_table_info(m.name) c
-    WHERE m.type = 'table' AND m.name IN ('accounts', 'imports', 'import_rows', 'transactions') ORDER BY m.name, c.cid`).all();
+    WHERE m.type = 'table' AND m.name IN ('accounts_v2', 'imports_v2', 'import_rows_v2', 'transactions_v2') ORDER BY m.name, c.cid`).all();
   assert.deepEqual(results.map((r: { col: string }) => r.col), [
-    'accounts.id', 'accounts.bank',
-    'import_rows.import_id', 'import_rows.txn_id',
-    'imports.id', 'imports.account_id', 'imports.period_start', 'imports.period_end', 'imports.reconciled', 'imports.imported_at',
-    'transactions.id', 'transactions.account_id', 'transactions.date', 'transactions.amount_paise',
-    'transactions.direction', 'transactions.category', 'transactions.seq',
+    'accounts_v2.id', 'accounts_v2.bank',
+    'import_rows_v2.import_id', 'import_rows_v2.txn_id',
+    'imports_v2.id', 'imports_v2.account_id', 'imports_v2.period_start', 'imports_v2.period_end', 'imports_v2.reconciled', 'imports_v2.imported_at',
+    'transactions_v2.id', 'transactions_v2.account_id', 'transactions_v2.date', 'transactions_v2.amount_paise',
+    'transactions_v2.direction', 'transactions_v2.category', 'transactions_v2.seq',
   ]);
   // The database itself refuses text in every other column, whatever the Worker does.
   await importOk(request([txn(1)]));
@@ -234,5 +278,8 @@ test('the database has no free-text column', async () => {
     transactions: ['id', 'account_id', 'date', 'amount_paise', 'direction', 'category', 'seq'],
   }))
     for (const column of columns)
-      await assert.rejects(db.prepare(`UPDATE ${table} SET ${column} = 'SWIGGY'`).run(), /constraint|cannot store/i, `${table}.${column}`);
+      await assert.rejects(db.prepare(`UPDATE ${table}_v2 SET ${column} = 'SWIGGY'`).run(), /constraint|cannot store/i, `${table}.${column}`);
+  // A category is letters, short, one or two words. Anything that could be a number, an ID or a sentence is refused.
+  for (const text of ['swiggy', 'Ravi1', 'Ravi Testwala', 'a@b', 'Rent for april', 'Rent  x', 'Rent ', '', 'Ra', 'Rent\n'])
+    await assert.rejects(db.prepare('UPDATE transactions_v2 SET category = ?').bind(text).run(), /constraint/i, text);
 });

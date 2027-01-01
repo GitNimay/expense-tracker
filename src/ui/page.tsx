@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Flow } from '../analytics.ts';
 import { useData } from './data.tsx';
 import { monthYear } from './format.ts';
-import { EDGE, Icon, Message, Notice, PickSheet, T } from './kit.tsx';
+import { EDGE, Icon, Message, Notice, PickSheet, Swap, T } from './kit.tsx';
 import { ICONS, useColors } from './theme.ts';
 
 /** Padding every scrolling screen shares. */
@@ -35,7 +35,7 @@ export function TopBar({ title, children, month }: PropsWithChildren<{ title: st
   return (
     <View style={{ marginTop: Platform.OS === 'web' ? 20 : 8, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
       <View style={{ flexShrink: 1 }}>
-        <T v="stat" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit>{title}</T>
+        <Swap of={title}><T v="stat" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit>{title}</T></Swap>
         {month && <MonthSwitcher under={title} />}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{children}</View>

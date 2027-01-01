@@ -44,9 +44,9 @@ test('HDFC: every row on every page, reconciled, with period, bank and last four
 test('wrapped narrations are read whole, and headers and footers do not leak into them', () => {
   const s = ok(parsePdf(words, {}));
   assert.deepEqual(s.txns.slice(0, 12).map((t) => [t.merchant, t.category]), [
-    ['Swiggy', 'Food'], ['Transfer to person', 'Other'], ['Acme Widgets', 'Income'], ['Amazon', 'Shopping'], ['ATM withdrawal', 'Cash'],
+    ['Swiggy', 'Food'], ['Transfer to person', 'Food'], ['Acme Widgets', 'Income'], ['Amazon', 'Shopping'], ['ATM withdrawal', 'Cash'],
     ['Shree Test Medical Stores', 'Healthcare'], ['Shree Test Medical Stores', 'Healthcare'], ['Shree Test Medical Stores', 'Healthcare'],
-    ['Credit card payment', 'Transfers'], ['Indian Clearing Corp', 'Investments'], ['Transfer from person', 'Transfers'], ['Amazon', 'Shopping'],
+    ['Credit card payment', 'Card bills'], ['Indian Clearing Corp', 'Investments'], ['Transfer from person', 'Transfers'], ['Amazon', 'Shopping'],
   ]);
   assert.deepEqual([...new Set(s.txns.slice(12, -1).map((t) => t.merchant))].sort(),
     ['Airtel', 'BPCL', 'Test Darshini Foods', 'Transfer to person', 'Uber', 'Zomato']);
@@ -213,7 +213,7 @@ test('ICICI PDF: newest first, two-line headings, narration centred on its date'
   assert.deepEqual(rows(s), expected('icici'));
   assert.deepEqual([s.bank, s.last4, s.periodStart, s.periodEnd, s.reconciled], ['ICICI', '5678', '2024-05-01', '2024-05-31', true]);
   assert.deepEqual(s.txns.map((t) => [t.merchant, t.category]), [
-    ['Transfer to person', 'Other'], ['Zepto', 'Groceries'], ['Transfer from person', 'Transfers'], ['Tata Power', 'Bills'],
+    ['Transfer to person', 'People'], ['Zepto', 'Groceries'], ['Transfer from person', 'Transfers'], ['Tata Power', 'Bills'],
     ['ATM withdrawal', 'Cash'], ['Apollo', 'Healthcare'], ['Acme Widge Ts', 'Income'], // the bank broke the line inside the word
   ]);
 });
@@ -225,7 +225,7 @@ test('HDFC credit card, old and new look; refused when its totals do not match',
     assert.deepEqual([s.bank, s.last4, s.reconciled], ['HDFC', '4321', true]);
     assert.deepEqual(s.check, { openingPaise: -1500050, closingPaise: -1261400, differencePaise: 0, issues: [] });
     assert.deepEqual(s.txns.map((t) => [t.merchant, t.category]).slice(0, 4),
-      [['Swiggy', 'Food'], ['Air India', 'Travel'], ['Credit card payment', 'Transfers'], ['Amazon', 'Shopping']]);
+      [['Swiggy', 'Food'], ['Air India', 'Travel'], ['Credit card payment', 'Card bills'], ['Amazon', 'Shopping']]);
     const short = (await wordsOf(name)).filter((w) => w.text !== '645.00');
     assert.equal(parsePdf(short, {}).status, 'unsupported');
   }
@@ -317,6 +317,7 @@ test('the picked file is deleted after reading, but kept while a password is bei
   let swept = 0;
   Object.assign(globalThis, { fakes: {
     clearPickedFiles: () => { swept++; },
+    local: { salt: () => 'salt' },
     extractPdf: async () => { if (next instanceof Error) throw next; return next; },
     File: class {
       uri: string;
@@ -329,7 +330,8 @@ test('the picked file is deleted after reading, but kept while a password is bei
   const hooks = registerHooks({
     resolve: (specifier, context, nextResolve) =>
       specifier === 'expo-file-system' ? { url: stub('File'), shortCircuit: true }
-        : specifier.endsWith('modules/pdf-text') ? { url: stub('extractPdf', 'clearPickedFiles'), shortCircuit: true } : nextResolve(specifier, context),
+        : specifier.endsWith('modules/pdf-text') ? { url: stub('extractPdf', 'clearPickedFiles'), shortCircuit: true }
+          : specifier.endsWith('local.ts') ? { url: stub('local'), shortCircuit: true } : nextResolve(specifier, context),
   });
   const { readStatement, discardStatement } = await import('../src/statement/index.ts');
   hooks.deregister();

@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { addMonths, formatINR, investmentPlans, investmentsByMerchant, monthlyTrend, monthSummary } from '../../../analytics.ts';
-import { DotColumns, dotWords, stackUnit } from '../../../ui/charts.tsx';
+import { PixelBar, PixelColumns } from '../../../ui/charts.tsx';
 import { useData } from '../../../ui/data.tsx';
 import { day, monthName, monthShort, monthYear } from '../../../ui/format.ts';
 import { Card, Message, Money, Rolling, Row, T } from '../../../ui/kit.tsx';
@@ -75,18 +75,23 @@ function Month() {
   return (
     <>
       <StaleNotice />
-      <View style={{ marginTop: 28, marginBottom: 8, minHeight: 78 }} accessibilityLiveRegion="polite">
+      <View style={{ marginTop: 28, marginBottom: 20 }} accessibilityLiveRegion="polite">
         {/* Unknown is not ₹0. */}
-        {unknown ? <T v="title">{`No statement for ${name}`}</T> : <Rolling paise={invested} color={c.invested} />}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12 }}>
-          {!unknown && <T v="small" num color={c.text2}>{inProgress ? `Invested ${throughDay > 1 ? '1 to ' : ''}${throughDay} ${monthShort(month)}` : `Invested in ${name}`}</T>}
-          {back ? <T v="small" num color={c.in}>{`${formatINR(back, true)} came back`}</T> : <T v="small" num color={c.text3}>{dotWords(stackUnit(columns))}</T>}
-        </View>
+        {unknown ? <T v="title">{`No statement for ${name}`}</T> : (
+          <>
+            <Rolling paise={invested} color={c.invested} />
+            <T v="small" num color={c.text3}>
+              {inProgress ? `Invested ${throughDay > 1 ? '1 to ' : ''}${throughDay} ${monthShort(month)}` : `Invested in ${name}`}
+              {back ? <>, <T v="small" num color={c.in}>{`${formatINR(back, true)} came back`}</T></> : null}
+            </T>
+          </>
+        )}
       </View>
-      <DotColumns stacks={columns} selected={month} onSelect={setMonth} />
+      {/* One month alone has nothing to be compared with. */}
+      {columns.length > 1 && <PixelColumns stacks={columns} selected={month} onSelect={setMonth} />}
 
       {plans.length > 0 && (
-        <Card title="SIPs" note={`${formatINR(plans.reduce((n, p) => n + p.perMonthPaise, 0), true)} a month`}>
+        <Card title="Coming SIPs" note={`${formatINR(plans.reduce((n, p) => n + p.perMonthPaise, 0), true)} a month`}>
           {plans.map((p, i) => (
             <Row
               key={i} first={i === 0} title={p.merchant} tile={<Due date={p.nextDate} />} facts={[EVERY[p.cadence]]} value={<Money paise={p.amountPaise} whole />}
@@ -100,14 +105,14 @@ function Month() {
         {places.map(({ merchant, invested: amount, returned, share }, i) => {
           const known = merchant !== NAMELESS;
           const title = known ? merchant : places.length > 1 ? 'Name not known' : 'All investments';
-          const facts = [returned ? `${formatINR(returned, true)} came back` : undefined];
+          const under = returned ? `${formatINR(returned, true)} came back` : undefined;
           const part = `${Math.round(share * 100)}%`;
           // Payments without a name cannot be told apart from the rest, unless there is no rest.
           const show = known ? () => open({ category: 'Investments', merchant }) : places.length > 1 ? undefined : () => open({ category: 'Investments' });
           return (
             <Row
-              key={merchant} first={i === 0} title={title} facts={facts} value={<Money paise={amount} whole />} under={part} onPress={show} hint={show && 'Shows these transactions'}
-              label={[title, formatINR(amount), part, ...facts].filter(Boolean).join(', ')}
+              key={merchant} first={i === 0} title={title} facts={[part]} value={<Money paise={amount} whole />} under={under} onPress={show} chart={<PixelBar ratio={amount / places[0].invested} color={color} />} hint={show && 'Shows these transactions'}
+              label={[title, formatINR(amount), part, under].filter(Boolean).join(', ')}
             />
           );
         })}

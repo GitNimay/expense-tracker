@@ -1,6 +1,6 @@
 # Design
 
-White or black, one typeface, and money as dots. Nothing is boxed, nothing casts a shadow. Colour always means something: a category, a kind of money, or trouble.
+White or black, one typeface, and money as pixels. Nothing is boxed, nothing casts a shadow. Colour always means something: a category, a kind of money, or trouble.
 
 ## Type
 
@@ -27,10 +27,15 @@ Nothing is heavier than medium. Large type is tracked tighter. Never set `fontWe
 
 ## Motion
 
-- **Dots are the money.** On Home one dot is the same amount everywhere. The month is a bloom; scrolling pours it into a bar beside each category. Each dot is pulled by its own spring, so touching, swiping and scrolling can interrupt each other (`src/ui/swarm-canvas.tsx`).
-- Amounts roll to their new value.
-- Springs, never fixed-length curves, for anything a finger can change. Nothing moves without a cause, and drawing stops when the dots are still.
+- **Pixels are the money.** On Home the month is a bloom of tiny square pixels, divided between the categories by their share. Scrolling lets it fall into a bar beside each category. One shader draws all of it (`src/ui/bloom-canvas.tsx`), and touching, swiping and scrolling can interrupt each other. The charts in Spending and Invest use the same pixels.
+- **Light is for arriving.** Soft colour moves behind the lock and clears when the app opens (`src/ui/glow-canvas.tsx`). It is never behind a list.
+- Whatever can be pressed gives a little under the finger (`Press`). Words and amounts that change rise into place (`Swap`).
+- Springs, never fixed-length curves, for anything a finger can change. Nothing moves without a cause, and drawing stops when there is nothing left to show.
 - With Reduce Motion on, everything is simply in place.
+
+## Haptics
+
+Four, all in `src/ui/haptics.ts`: another one is picked, the app is unlocked, an import is saved, a statement does not add up. Scrolling and changing screens stay silent.
 
 ## Sections
 

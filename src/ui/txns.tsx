@@ -1,10 +1,13 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { RefreshControl, SectionList } from 'react-native';
+import { Modal, RefreshControl, ScrollView, SectionList, useWindowDimensions, View } from 'react-native';
 import { formatINR, totals } from '../analytics.ts';
 import { CATEGORIES, NON_SPENDING, type Category, type StoredTxn, type Txn } from '../contract.ts';
-import { bankName, errorText, isGeneric, useData } from './data.tsx';
-import { day, monthYear } from './format.ts';
-import { CategoryTile, ListItem, ListTop, Money, Notice, PickSheet, Row } from './kit.tsx';
+import { learnKey } from '../statement/classify.ts';
+import { bankName, errorText, payeeName, useData } from './data.tsx';
+import { day, monthYear, plural } from './format.ts';
+import { tick } from './haptics.ts';
+import { CategoryTile, EDGE, ListItem, ListTop, Money, Notice, Press, Row, SheetHeader, T } from './kit.tsx';
+import { confirm } from './lock.tsx';
 import { PAGE } from './page.tsx';
 import { useColors } from './theme.ts';
 
@@ -22,15 +25,41 @@ export function TxnRow({ t, merchant, account, onPress, first }: { t: Txn; merch
   );
 }
 
-/** `here` when the change also reaches the other rows of a statement being reviewed. */
-export function CategorySheet({ merchant, selected, here, onPick, onClose }: { merchant?: string; selected: Category; here?: boolean; onPick: (c: Category) => void; onClose: () => void }) {
-  const learns = merchant && !isGeneric(merchant);
+const GROUPS = [
+  { title: 'Spending', options: CATEGORIES.filter((c) => !NON_SPENDING.includes(c)) },
+  { title: 'Not spending', options: NON_SPENDING },
+];
+const toOrFrom = (t: Pick<Txn, 'direction'>) => (t.direction === 'credit' ? 'from' : 'to');
+type SheetProps = { t: Pick<Txn, 'direction'>; merchant?: string; payee?: string; selected: Category; here?: boolean; onPick: (c: Category) => void; onClose: () => void };
+/** Every category at once. Render it only while open. `here` when the change also reaches the other rows of a statement being reviewed. */
+export function CategorySheet({ t, merchant, payee, selected, here, onPick, onClose }: SheetProps) {
+  const c = useColors();
+  const { width, fontScale } = useWindowDimensions();
+  const across = Math.max(2, Math.min(4, Math.floor((width - 2 * EDGE) / (84 * fontScale))));
+  const name = merchant && learnKey(t.direction, merchant, payee) && payeeName(merchant);
   return (
-    <PickSheet
-      title="Category" selected={selected} onPick={onPick} onClose={onClose}
-      note={!learns ? 'Changes this one only.' : here ? `Applies to every ${merchant} payment.` : `Remembered for ${merchant}.`}
-      options={CATEGORIES.map((c) => ({ value: c, label: c, tile: <CategoryTile category={c} size={32} />, note: NON_SPENDING.includes(c) ? 'Not spending' : undefined }))}
-    />
+    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal>
+      <View style={{ flex: 1, backgroundColor: c.canvas }}>
+        <SheetHeader title="Category" note={!name ? 'Changes this one only.' : here ? `Applies to every payment ${toOrFrom(t)} ${name}.` : `Remembered for ${name}.`} onClose={onClose} />
+        <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+          {GROUPS.map(({ title, options }) => (
+            <View key={title}>
+              <T v="small" color={c.text3} accessibilityRole="header" style={{ paddingTop: 16, paddingBottom: 6 }}>{title}</T>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                {options.map((o) => (
+                  <Press
+                    key={o} sink={0.92} onPress={() => { tick(); onPick(o); onClose(); }} accessibilityRole="button" accessibilityLabel={o} accessibilityState={{ selected: o === selected }}
+                    style={{ width: `${100 / across}%`, alignItems: 'center', gap: 2, paddingVertical: 10, borderRadius: 16, backgroundColor: o === selected ? c.paper : undefined }}>
+                    <CategoryTile category={o} size={34} />
+                    <T v="mini" color={o === selected ? c.ink : c.text2} style={{ textAlign: 'center' }}>{o}</T>
+                  </Press>
+                ))}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    </Modal>
   );
 }
 
@@ -43,7 +72,7 @@ export const inAndOut = (txns: StoredTxn[]) => {
 /** Transactions grouped by month, newest first. Tap one to change its category. */
 export function TxnList({ txns, header, empty }: { txns: StoredTxn[]; header?: ReactElement; empty: ReactElement }) {
   const c = useColors();
-  const { snapshot, merchants, names, recategorise, reload, loading } = useData();
+  const { snapshot, merchants, payees, names, others, recategorise, reload, loading } = useData();
   const [editing, setEditing] = useState<StoredTxn | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const sections = useMemo(() => {
@@ -56,6 +85,20 @@ export function TxnList({ txns, header, empty }: { txns: StoredTxn[]; header?: R
   }, [txns]);
   const accounts = useMemo(() => new Map(snapshot?.accounts.map((a) => [a.id, names[a.id] ?? bankName(a)])), [snapshot, names]);
   const many = accounts.size > 1;
+
+  const change = async (t: StoredTxn, category: Category) => {
+    setFailed(null);
+    const more = others(t, category).length;
+    try {
+      await recategorise(t, category);
+      const name = payeeName(merchants[t.id] ?? '');
+      if (more) confirm(`Change ${plural(more, 'other')} too?`, `${more === 1 ? 'The other payment' : 'All other payments'} ${toOrFrom(t)} ${name} would be ${category}.`, more === 1 ? 'Change it' : 'Change all', () => {
+        recategorise({ ...t, category }, category, true).catch((e) => setFailed(errorText(e)));
+      }, false, 'Only this one');
+    } catch (e) {
+      setFailed(errorText(e));
+    }
+  };
 
   return (
     <>
@@ -73,11 +116,8 @@ export function TxnList({ txns, header, empty }: { txns: StoredTxn[]; header?: R
       />
       {editing && (
         <CategorySheet
-          merchant={merchants[editing.id]} selected={editing.category} onClose={() => setEditing(null)}
-          onPick={(category) => {
-            setFailed(null);
-            if (category !== editing.category) recategorise(editing, category).catch((e) => setFailed(errorText(e)));
-          }}
+          t={editing} merchant={merchants[editing.id]} payee={payees[editing.id]} selected={editing.category} onClose={() => setEditing(null)}
+          onPick={(category) => { if (category !== editing.category) void change(editing, category); }}
         />
       )}
     </>

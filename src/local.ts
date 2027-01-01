@@ -1,4 +1,5 @@
-// Phone-only data: merchant and account names, learned categories, last-4 digits. Never uploaded or backed up.
+// Phone-only data: merchant and account names, keys of payees, learned categories, last-4 digits. Never uploaded or backed up.
+import * as Crypto from 'expo-crypto';
 import 'expo-sqlite/localStorage/install';
 import { clearPickedFiles, protectStorage } from '../modules/pdf-text';
 import type { Snapshot } from './contract.ts';
@@ -14,16 +15,30 @@ const merge = <T>(key: string, add: Record<string, T>) =>
 export const local = {
   merchants: () => read<string>('merchants'), // txnId -> merchant
   addMerchants: (m: Record<string, string>) => merge('merchants', m),
-  rules: (): MerchantRules => read('rules'),
-  addRule: (merchant: string, category: MerchantRules[string]) => merge('rules', { [merchant]: category }),
+  payees: () => read<string>('payees'), // txnId -> salted key, for payments to someone without a name here
+  addPayees: (p: Record<string, string>) => merge('payees', p),
+  /** Made once; without it the keys could be compared with another phone's. */
+  salt: () => {
+    if (!localStorage.getItem('salt')) localStorage.setItem('salt', Crypto.randomUUID());
+    return localStorage.getItem('salt')!;
+  },
+  rules: (): MerchantRules => read('rules'), // merchant or payee key -> category
+  addRule: (key: string, category: MerchantRules[string]) => merge('rules', { [key]: category }),
+  chosen: () => read<true>('chosen'), // txnId -> its category was set by hand
+  choose: (ids: string[]) => merge('chosen', Object.fromEntries(ids.map((id) => [id, true as const]))),
+  /** Whether the one-time correction of old "Credit card payment" labels is finished. */
+  corrected: () => localStorage.getItem('corrected') === '1',
+  setCorrected: () => localStorage.setItem('corrected', '1'),
   last4: () => read<string>('last4'), // accountId -> "1234"
   setLast4: (accountId: string, digits: string) => merge('last4', { [accountId]: digits }),
   names: () => read<string>('names'), // accountId -> "Salary account"
   setName: (accountId: string, name: string) => merge('names', { [accountId]: name }),
-  /** Forgets merchants of transactions that are gone, e.g. after an undo. */
+  /** Forgets what is known of transactions that are gone, e.g. after an undo. */
   prune: ({ txns }: Snapshot) => {
-    const all = read<string>('merchants');
-    localStorage.setItem('merchants', JSON.stringify(Object.fromEntries(txns.filter((t) => Object.hasOwn(all, t.id)).map((t) => [t.id, all[t.id]]))));
+    for (const key of ['merchants', 'payees', 'chosen']) {
+      const all = read(key);
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(txns.filter((t) => Object.hasOwn(all, t.id)).map((t) => [t.id, all[t.id]]))));
+    }
   },
-  clear: () => ['merchants', 'rules', 'last4', 'names'].forEach((k) => localStorage.removeItem(k)),
+  clear: () => ['merchants', 'payees', 'salt', 'rules', 'chosen', 'corrected', 'last4', 'names'].forEach((k) => localStorage.removeItem(k)),
 };

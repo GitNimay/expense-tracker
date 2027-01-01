@@ -2,7 +2,8 @@
 //
 // Spent = debits minus refunds (credits) in spending categories.
 // Received = credits in Income, Transfers and Investments, minus Income reversals. Invested = debits in Investments.
-// Moved = debits in Transfers. A transfer between two accounts in the app is neither received nor moved.
+// Moved = debits in Transfers and Card bills. A transfer between two accounts in the app is neither received nor moved.
+// A card bill is never spent, and its arrival on the card is not received: the card's own statement lists what was bought.
 //
 // `asOf` is the last day the data covers, from dataThrough(). Statements lag behind the calendar, so a month is
 // "in progress" until the data, not just today's date, reaches its end.
@@ -67,6 +68,7 @@ const group = <T, K>(items: T[], key: (item: T) => K) => {
 /** Every transaction belongs to exactly one flow, so the month adds up. */
 export const flowOf = (t: Pick<StoredTxn, 'category' | 'direction'>): Flow => {
   if (!NON_SPENDING.includes(t.category)) return 'spent'; // a credit is a refund
+  if (t.category === 'Card bills') return 'moved'; // in both directions
   if (t.category === 'Income' || t.direction === 'credit') return 'in'; // an Income debit is a reversal
   return t.category === 'Investments' ? 'invested' : 'moved';
 };
@@ -80,7 +82,7 @@ export const totals = (txns: Txns) => {
  *  ponytail: the same amount sent out and received from someone else within 3 days looks identical. */
 function withoutOwnTransfers(txns: Txns): Txns {
   const own = new Set<string>();
-  const transfers = txns.filter((t) => t.category === 'Transfers').sort((a, b) => a.date.localeCompare(b.date));
+  const transfers = txns.filter((t) => t.category === 'Transfers' || t.category === 'Card bills').sort((a, b) => a.date.localeCompare(b.date));
   for (const same of group(transfers, (t) => t.amountPaise).values()) {
     for (const out of same.filter((t) => t.direction === 'debit')) {
       const apart = (t: StoredTxn) => Math.abs(dayNumber(t.date) - dayNumber(out.date));
@@ -99,7 +101,7 @@ function otherFlows(txns: Txns) {
     .map((category) => ({ category, amount: -sum(txns.filter((t) => t.category === category && flowOf(t) === 'in').map(signed)) }))
     .filter((s) => s.amount > 0)
     .sort((a, b) => b.amount - a.amount);
-  const out = (flow: Flow) => sum(txns.filter((t) => flowOf(t) === flow).map((t) => t.amountPaise));
+  const out = (flow: Flow) => sum(txns.filter((t) => flowOf(t) === flow && t.direction === 'debit').map((t) => t.amountPaise));
   return { received: sum(inBySource.map((s) => s.amount)), inBySource, invested: out('invested'), moved: out('moved') };
 }
 

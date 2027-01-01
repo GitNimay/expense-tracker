@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import type { Category, ImportRequest, ImportResult, Snapshot } from './contract.ts';
+import type { CategoryChange, ImportRequest, ImportResult, Snapshot } from './contract.ts';
 
 export type Connection = { url: string; token: string };
 const KEY = 'connection';
@@ -49,6 +49,9 @@ export const api = {
   load: (c?: Connection) => call<Snapshot>('GET', '/data', undefined, c),
   import: (r: ImportRequest) => call<ImportResult>('POST', '/imports', r),
   undoImport: (id: string) => call<void>('DELETE', `/imports/${encodeURIComponent(id)}`),
-  setCategory: (id: string, category: Category) => call<void>('PATCH', '/transactions', { id, category }),
+  /** All of them or none, up to 3000 at once; a longer list goes in parts, and sending it again is harmless. */
+  async setCategories(changes: CategoryChange[]) {
+    for (let i = 0; i < changes.length; i += 3000) await call<void>('PATCH', '/transactions', changes.length === 1 ? changes[0] : { changes: changes.slice(i, i + 3000) });
+  },
   eraseAll: () => call<void>('DELETE', '/data'),
 };

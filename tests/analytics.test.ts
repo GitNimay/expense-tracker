@@ -139,9 +139,9 @@ test('shared labels are not merchants, and paying twice in a day does not hide a
 });
 
 test('every transaction has one flow, and money back is money in', () => {
-  const flows = (['Food', 'Other', 'Cash', 'Investments', 'Transfers', 'Income'] as const)
+  const flows = (['Food', 'Other', 'Cash', 'Investments', 'Transfers', 'Income', 'People', 'Loans', 'Card bills'] as const)
     .map((category) => (['debit', 'credit'] as const).map((direction) => flowOf({ category, direction })).join());
-  assert.deepEqual(flows, ['spent,spent', 'spent,spent', 'spent,spent', 'invested,in', 'moved,in', 'in,in']);
+  assert.deepEqual(flows, ['spent,spent', 'spent,spent', 'spent,spent', 'invested,in', 'moved,in', 'in,in', 'spent,spent', 'spent,spent', 'moved,moved']);
   const txns = [
     credit('2026-03-01', 1000, 'Income'), debit('2026-03-02', 100, 'Income'), credit('2026-03-03', 2000, 'Investments'),
     debit('2026-03-03', 500, 'Investments'), credit('2026-03-04', 50, 'Transfers'),
@@ -166,6 +166,21 @@ test('transfers between own accounts are neither received nor moved', () => {
   assert.deepEqual(flows([out, credit('2026-03-30', 500, 'Transfers')]), [500, 500]); // same account
   assert.deepEqual(flows([out, other(credit('2026-03-26', 500, 'Transfers'))]), [500, 500]); // too far apart
   assert.deepEqual(flows([out, other(credit('2026-03-30', 500, 'Income'))]), [500, 500]); // not a transfer
+});
+
+test('a card bill is moved: what it paid for counts once, from the card statement', () => {
+  const card = (t: StoredTxn): StoredTxn => ({ ...t, accountId: 'card' });
+  const bought = [card(debit('2026-03-02', 800)), card(debit('2026-03-09', 200, 'Shopping'))];
+  const bill = debit('2026-03-20', 1000, 'Card bills');
+  const arrived = card(credit('2026-03-21', 1000, 'Card bills'));
+  const month = (...txns: StoredTxn[]) => {
+    const s = monthSummary(txns, '2026-03', DONE, ALL);
+    return [s.spent, s.received, s.invested, s.moved].map((n) => n / 100);
+  };
+  assert.deepEqual(month(bill), [0, 0, 0, 1000]); // only the bank statement
+  assert.deepEqual(month(...bought, arrived), [1000, 0, 0, 0]); // only the card's: paying it off is not money received
+  assert.deepEqual(month(...bought, bill, arrived), [1000, 0, 0, 0]);
+  assert.deepEqual(month(bill, card(credit('2026-03-21', 1000, 'Transfers'))), [0, 0, 0, 0]); // stored before there were card bills
 });
 
 test('cumulative spending ends at the total and never goes below zero', () => {

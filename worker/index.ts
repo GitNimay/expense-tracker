@@ -48,13 +48,13 @@ function valid<T>(result: { success: true; data: T } | { success: false }): T {
 // ponytail: sends the full history every time; add a date filter if it outgrows the free plan's 10 ms CPU.
 async function load(db: D1Database): Promise<Snapshot> {
   const [accounts, imports, txns] = await db.batch([
-    db.prepare('SELECT id, bank FROM accounts ORDER BY bank, id'),
+    db.prepare('SELECT id, bank FROM accounts_v2 ORDER BY bank, id'),
     db.prepare(`SELECT id, account_id AS accountId, period_start AS periodStart, period_end AS periodEnd,
       reconciled, imported_at AS importedAt,
-      (SELECT count(*) FROM import_rows WHERE import_id = imports.id) AS txnCount
-      FROM imports ORDER BY imported_at DESC, id`),
+      (SELECT count(*) FROM import_rows_v2 WHERE import_id = imports_v2.id) AS txnCount
+      FROM imports_v2 ORDER BY imported_at DESC, id`),
     db.prepare(`SELECT id, account_id AS accountId, date, amount_paise AS amountPaise,
-      direction, category, seq FROM transactions ORDER BY date DESC, id`),
+      direction, category, seq FROM transactions_v2 ORDER BY date DESC, id`),
   ]);
   return {
     accounts: accounts.results as Account[],
@@ -74,24 +74,24 @@ async function importTxns(db: D1Database, r: ImportRequest): Promise<ImportResul
   const importId = crypto.randomUUID();
   const rows = JSON.stringify(r.txns.map((t) => ({ ...t, id: txnId(r.account.id, t) })));
   const results = await db.batch<{ n: number }>([
-    db.prepare("SELECT count(*) AS n FROM transactions WHERE id IN (SELECT value ->> 'id' FROM json_each(?))").bind(rows),
-    db.prepare('INSERT INTO accounts (id, bank) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET bank = excluded.bank')
+    db.prepare("SELECT count(*) AS n FROM transactions_v2 WHERE id IN (SELECT value ->> 'id' FROM json_each(?))").bind(rows),
+    db.prepare('INSERT INTO accounts_v2 (id, bank) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET bank = excluded.bank')
       .bind(r.account.id, r.account.bank),
-    db.prepare('INSERT INTO imports (id, account_id, period_start, period_end, reconciled) VALUES (?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO imports_v2 (id, account_id, period_start, period_end, reconciled) VALUES (?, ?, ?, ?, ?)')
       .bind(importId, r.account.id, r.periodStart, r.periodEnd, Number(r.reconciled)),
-    db.prepare(`INSERT INTO transactions (id, account_id, date, amount_paise, direction, category, seq)
+    db.prepare(`INSERT INTO transactions_v2 (id, account_id, date, amount_paise, direction, category, seq)
       SELECT value ->> 'id', ?1, value ->> 'date', value ->> 'amountPaise', value ->> 'direction',
         value ->> 'category', value ->> 'seq' FROM json_each(?2) WHERE true
       ON CONFLICT (id) DO UPDATE SET category = excluded.category
         WHERE category = 'Other' AND excluded.category <> 'Other'`).bind(r.account.id, rows),
-    db.prepare(`INSERT INTO import_rows (import_id, txn_id) SELECT ?1, value ->> 'id' FROM json_each(?2) WHERE true
+    db.prepare(`INSERT INTO import_rows_v2 (import_id, txn_id) SELECT ?1, value ->> 'id' FROM json_each(?2) WHERE true
       ON CONFLICT DO NOTHING`).bind(importId, rows),
-    db.prepare(`DELETE FROM imports WHERE id <> ?1 AND account_id = ?2 AND period_start = ?3 AND period_end = ?4
-      AND (SELECT count(*) FROM import_rows WHERE import_id = imports.id) = (SELECT count(*) FROM import_rows WHERE import_id = ?1)
-      AND NOT EXISTS (SELECT 1 FROM import_rows old WHERE old.import_id = imports.id
-        AND NOT EXISTS (SELECT 1 FROM import_rows new WHERE new.import_id = ?1 AND new.txn_id = old.txn_id))`)
+    db.prepare(`DELETE FROM imports_v2 WHERE id <> ?1 AND account_id = ?2 AND period_start = ?3 AND period_end = ?4
+      AND (SELECT count(*) FROM import_rows_v2 WHERE import_id = imports_v2.id) = (SELECT count(*) FROM import_rows_v2 WHERE import_id = ?1)
+      AND NOT EXISTS (SELECT 1 FROM import_rows_v2 old WHERE old.import_id = imports_v2.id
+        AND NOT EXISTS (SELECT 1 FROM import_rows_v2 new WHERE new.import_id = ?1 AND new.txn_id = old.txn_id))`)
       .bind(importId, r.account.id, r.periodStart, r.periodEnd),
-    db.prepare('SELECT count(*) AS n FROM import_rows WHERE import_id = ?').bind(importId),
+    db.prepare('SELECT count(*) AS n FROM import_rows_v2 WHERE import_id = ?').bind(importId),
   ]);
   const inserted = results[6].results[0].n - results[0].results[0].n;
   return { importId: inserted ? importId : '', inserted, duplicates: r.txns.length - inserted };
@@ -105,24 +105,26 @@ async function route(req: Request, db: D1Database): Promise<unknown> {
   if (req.method === 'POST' && pathname === '/imports')
     return importTxns(db, valid(ImportRequest.safeParse(await readJson(req))));
   if (req.method === 'PATCH' && pathname === '/transactions') {
-    const { id, category } = valid(CategoryPatch.safeParse(await readJson(req)));
-    const { results } = await db.prepare('UPDATE transactions SET category = ? WHERE id = ? RETURNING id')
-      .bind(category, id).all();
-    if (!results.length) throw new HttpError(404, 'Not found');
+    const patch = valid(CategoryPatch.safeParse(await readJson(req)));
+    const changes = 'changes' in patch ? patch.changes : [patch];
+    const { results } = await db.prepare(`UPDATE transactions_v2 SET category = new.value ->> 'category'
+      FROM json_each(?) AS new WHERE transactions_v2.id = new.value ->> 'id' RETURNING transactions_v2.id`).bind(JSON.stringify(changes)).all();
+    if (!results.length && !('changes' in patch)) throw new HttpError(404, 'Not found');
     return;
   }
   if (req.method === 'DELETE' && undo) {
     const [, removed] = await db.batch([
-      db.prepare(`DELETE FROM transactions WHERE id IN (SELECT txn_id FROM import_rows WHERE import_id = ?1)
-        AND NOT EXISTS (SELECT 1 FROM import_rows WHERE txn_id = transactions.id AND import_id <> ?1)`).bind(undo[1]),
-      db.prepare('DELETE FROM imports WHERE id = ? RETURNING id').bind(undo[1]),
-      db.prepare('DELETE FROM accounts WHERE NOT EXISTS (SELECT 1 FROM imports WHERE account_id = accounts.id)'),
+      db.prepare(`DELETE FROM transactions_v2 WHERE id IN (SELECT txn_id FROM import_rows_v2 WHERE import_id = ?1)
+        AND NOT EXISTS (SELECT 1 FROM import_rows_v2 WHERE txn_id = transactions_v2.id AND import_id <> ?1)`).bind(undo[1]),
+      db.prepare('DELETE FROM imports_v2 WHERE id = ? RETURNING id').bind(undo[1]),
+      db.prepare('DELETE FROM accounts_v2 WHERE NOT EXISTS (SELECT 1 FROM imports_v2 WHERE account_id = accounts_v2.id)'),
     ]);
     if (!removed.results.length) throw new HttpError(404, 'Not found');
     return;
   }
   if (req.method === 'DELETE' && pathname === '/data') {
-    await db.prepare('DELETE FROM accounts').run(); // cascades to everything else
+    // Both cascade to everything else. The tables from before 0002 are kept as a fallback, and hold the same history.
+    await db.batch([db.prepare('DELETE FROM accounts_v2'), db.prepare('DELETE FROM accounts')]);
     return;
   }
   throw new HttpError(404, 'Not found');

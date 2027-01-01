@@ -1,7 +1,6 @@
 // Statement text -> transactions. Pure: no files, no network, no React Native. Money is integer paise throughout.
 import type { Bank } from '../contract.ts';
-import { categorize } from './categorize.ts';
-import { merchantFrom } from './redact.ts';
+import { classify } from './classify.ts';
 import type { MerchantRules, ParsedTxn, PdfWord, ReadResult, StatementCheck } from './types.ts';
 
 type Side = ParsedTxn['direction'];
@@ -153,7 +152,7 @@ function settle({ rows, opening, closing }: Table, totals?: Totals): { txns: Dra
 
 type Found = { bank: Bank; last4: string | null; holder: string; period: [string, string] | null; cardStatement?: boolean };
 
-function finish(drafts: Draft[], check: StatementCheck, found: Found, rules: MerchantRules): ReadResult {
+function finish(drafts: Draft[], check: StatementCheck, found: Found, rules: MerchantRules, salt: string): ReadResult {
   if (!drafts.length) return { status: 'unsupported', reason: 'No transactions were found in this statement.' };
   const seen = new Map<string, number>();
   const txns = drafts.map(({ date, amountPaise, direction, lines }): ParsedTxn => {
@@ -161,8 +160,7 @@ function finish(drafts: Draft[], check: StatementCheck, found: Found, rules: Mer
     const seq = seen.get(key) ?? 0;
     seen.set(key, seq + 1);
     const narration = lines.filter(Boolean).join('\n');
-    const merchant = merchantFrom(narration, direction, found);
-    return { date, amountPaise, direction, seq, merchant, category: categorize(merchant, narration.replace(/\n/g, ' '), direction, rules) };
+    return { date, amountPaise, direction, seq, ...classify(narration, direction, rules, { holder: found.holder, cardStatement: found.cardStatement, salt }) };
   });
   const dates = [...txns.map((t) => t.date), ...(found.period ?? [])].sort();
   return {
@@ -427,7 +425,7 @@ function readSummary(lines: Line[]): (Totals & { opening: number; closing: numbe
 }
 
 /** HDFC credit card. There is no running balance, so it is only accepted when its printed totals match the rows exactly. */
-function readCard(lines: Line[], rules: MerchantRules): ReadResult {
+function readCard(lines: Line[], rules: MerchantRules, salt: string): ReadResult {
   const failed: ReadResult = { status: 'unsupported', reason: "This credit card statement's totals could not be matched to its transactions, so nothing was read from it." };
   const at = lines.findIndex((l) => /payments?\s*\/?\s*credits/i.test(l.text));
   const totals = lines.slice(at + 1, at + 7)
@@ -452,22 +450,22 @@ function readCard(lines: Line[], rules: MerchantRules): ReadResult {
     openingPaise: 0 - opening, closingPaise: 0 - due, differencePaise,
     issues: [purchases + charges - debits, differencePaise].filter(Boolean).slice(0, 1).map((off) => ({ kind: 'totals', date: null, amountPaise: Math.abs(off) })),
   };
-  return finish(txns, check, { ...describe(about.join('\n')), cardStatement: true }, rules);
+  return finish(txns, check, { ...describe(about.join('\n')), cardStatement: true }, rules, salt);
 }
 
-export function parsePdf(words: PdfWord[], rules: MerchantRules): ReadResult {
+export function parsePdf(words: PdfWord[], rules: MerchantRules, salt = ''): ReadResult {
   const lines = toLines(words);
   const table = readTable(lines);
   if (!table) {
     const text = lines.map((l) => l.text).join('\n');
     if (/credit card/i.test(text)) {
-      return /HDFC/i.test(text) ? readCard(lines, rules) : { status: 'unsupported', reason: 'Only HDFC credit card statements can be read so far.' };
+      return /HDFC/i.test(text) ? readCard(lines, rules, salt) : { status: 'unsupported', reason: 'Only HDFC credit card statements can be read so far.' };
     }
     return { status: 'unsupported', reason: 'No table with dates, amounts and a balance was found in this PDF.' };
   }
   const totals = readSummary(lines);
   const { txns, check } = settle({ ...table, opening: totals?.opening ?? table.opening, closing: totals?.closing ?? table.closing }, totals ?? undefined);
-  return finish(txns, check, describe(table.about), rules);
+  return finish(txns, check, describe(table.about), rules, salt);
 }
 
 // ---- CSV ----------------------------------------------------------------------------------------------------------
@@ -495,7 +493,7 @@ function cells(text: string, separator: string): string[][] {
   return rows;
 }
 
-export function parseCsv(text: string, rules: MerchantRules): ReadResult {
+export function parseCsv(text: string, rules: MerchantRules, salt = ''): ReadResult {
   const plain = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   for (const separator of [',', '\t', ';', '|']) {
     const all = cells(plain, separator);
@@ -541,7 +539,7 @@ export function parseCsv(text: string, rules: MerchantRules): ReadResult {
     // HDFC's own download has no bank name in it, but its headings are distinctive.
     if (found.bank === 'Other' && /narration/i.test(heading.join()) && /value dat/i.test(heading.join()) && /closing balance/i.test(heading.join())) found.bank = 'HDFC';
     const { txns, check } = settle(table);
-    return finish(txns, check, found, rules);
+    return finish(txns, check, found, rules, salt);
   }
   return { status: 'unsupported', reason: 'No row with column names such as Date, Narration and Balance was found in this file.' };
 }

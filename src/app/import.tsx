@@ -1,6 +1,5 @@
 import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
@@ -8,14 +7,15 @@ import Animated, { FadeIn, useAnimatedProps, useAnimatedStyle, useReducedMotion,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { formatINR } from '../analytics.ts';
-import { api } from '../api.ts';
 import { ImportRequest, txnId, type Account, type Category, type ImportResult } from '../contract.ts';
 import { local } from '../local.ts';
+import { learnKey, others } from '../statement/classify.ts';
 import { discardStatement, readStatement } from '../statement/index.ts';
 import type { MerchantRules, ParsedStatement, ParsedTxn, StatementCheck } from '../statement/types.ts';
 import { Aura } from '../ui/aura.tsx';
-import { accountName, bankName, errorText, isGeneric, useData } from '../ui/data.tsx';
+import { accountName, bankName, errorText, useData } from '../ui/data.tsx';
 import { day, dayLong, plural } from '../ui/format.ts';
+import { success, warning } from '../ui/haptics.ts';
 import { Button, Card, EDGE, Field, Icon, IconButton, ListItem, ListTop, Money, Notice, Rolling, Row, SheetHeader, Stats, T, Tile } from '../ui/kit.tsx';
 import { confirm } from '../ui/lock.tsx';
 import { ICONS, useColors } from '../ui/theme.ts';
@@ -28,7 +28,7 @@ type Step =
   | { at: 'password'; wrong: boolean }
   | { at: 'review' }
   | { at: 'account' }
-  | { at: 'done'; result: ImportResult; account: string; added: { in: number; out: number } | null };
+  | { at: 'done'; result: ImportResult & { improved: number }; account: string; added: { in: number; out: number } | null };
 
 const NEW = 'new';
 /** Reading stays on screen this long even when it is instant, so the light has time to rise. */
@@ -53,7 +53,7 @@ const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
 export default function Import() {
   const c = useColors();
   const insets = useSafeAreaInsets();
-  const { snapshot, names, last4, reload, undoImport } = useData();
+  const { snapshot, names, last4, reload, saveImport, undoImport } = useData();
   const [step, setStep] = useState<Step>({ at: 'start' });
   const [statement, setStatement] = useState<ParsedStatement | null>(null);
   const [learned, setLearned] = useState<MerchantRules>({});
@@ -109,6 +109,7 @@ export default function Import() {
     setLearned({});
     setProblem(null);
     setStep({ at: 'review' });
+    if (!result.statement.reconciled && !uncheckable(result.statement.check)) warning();
   };
 
   // Recognised by bank and last four digits, which only this phone knows.
@@ -131,9 +132,7 @@ export default function Import() {
       return setProblem('Something in this statement is not valid. Try the other format, PDF or CSV.');
     }
     try {
-      const result = await api.import(request.data);
-      local.addMerchants(Object.fromEntries(statement.txns.map((t) => [txnId(account.id, t), t.merchant])));
-      for (const [merchant, category] of Object.entries(learned)) local.addRule(merchant, category);
+      const result = await saveImport(request.data, statement.txns, learned);
       if (name) local.setName(account.id, name);
       if (statement.last4) local.setLast4(account.id, statement.last4);
       if (open.current) {
@@ -142,7 +141,7 @@ export default function Import() {
         const added = statement.txns.filter((t) => !had.has(txnId(account.id, t)));
         setStep({ at: 'done', result, added: added.length === result.inserted ? sumOf(added) : null, account: accountName(account, { names: local.names(), last4: local.last4() }) });
         setStatement(null);
-        if (Platform.OS === 'ios') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        success();
       }
       void reload();
     } catch (e) {
@@ -162,9 +161,15 @@ export default function Import() {
 
   const recategorise = (target: ParsedTxn, category: Category) => {
     if (!statement) return;
-    const learns = !isGeneric(target.merchant);
-    setStatement({ ...statement, txns: statement.txns.map((t) => (t === target || (learns && t.merchant === target.merchant) ? { ...t, category } : t)) });
-    if (learns) setLearned({ ...learned, [target.merchant]: category });
+    // The same payments that a correction in Activity would reach.
+    const rows = statement.txns.map((t) => ({ ...t, id: txnId('', t) }));
+    const of = <V,>(value: (t: ParsedTxn) => V | undefined) => Object.fromEntries(rows.flatMap((t) => { const v = value(t); return v ? [[t.id, v]] : []; }));
+    const phone = { merchants: of((t) => t.merchant), payees: of((t) => t.payee), chosen: of((t) => t.chosen) };
+    const id = txnId('', target);
+    const along = new Set(others({ ...target, id }, category, rows, phone).map((t) => t.id));
+    setStatement({ ...statement, txns: statement.txns.map((t) => (t === target ? { ...t, category, chosen: true } : along.has(txnId('', t)) ? { ...t, category } : t)) });
+    const key = learnKey(target.direction, target.merchant, target.payee);
+    if (key) setLearned({ ...learned, [key]: category });
   };
 
   const undo = (importId: string) =>
@@ -214,12 +219,12 @@ export default function Import() {
           />
         );
       case 'done': {
-        const { result: { inserted, duplicates, importId }, added, account } = step;
+        const { result: { inserted, duplicates, improved, importId }, added, account } = step;
         return (
           <Scene
             top={problem && <Notice bad title="Import not undone">{problem}</Notice>}
             picture={<Tick />}
-            title={inserted ? `${plural(inserted, 'transaction')} added` : 'Nothing new'}
+            title={inserted ? `${plural(inserted, 'transaction')} added` : improved ? `${plural(improved, 'category', 'categories')} improved` : 'Nothing new'}
             foot={<>
               <Button kind="main" title="Done" onPress={leave} />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 14 }}>
@@ -264,7 +269,7 @@ export default function Import() {
             <View style={{ paddingHorizontal: EDGE, paddingTop: 12, paddingBottom: insets.bottom + 12, backgroundColor: c.canvas }}>
               <Button kind="main" title={known ? `Save ${plural(st.txns.length, 'transaction')}` : 'Continue'} busy={saving} onPress={submit} />
             </View>
-            {editing && <CategorySheet here merchant={editing.merchant} selected={editing.category} onPick={(to) => recategorise(editing, to)} onClose={() => setEditing(null)} />}
+            {editing && <CategorySheet here t={editing} merchant={editing.merchant} payee={editing.payee} selected={editing.category} onPick={(to) => recategorise(editing, to)} onClose={() => setEditing(null)} />}
           </Animated.View>
         );
       }

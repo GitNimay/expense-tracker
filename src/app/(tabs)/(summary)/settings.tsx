@@ -2,18 +2,21 @@ import { File, Paths } from 'expo-file-system';
 import { router, Stack } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, View } from 'react-native';
 import { local } from '../../../local.ts';
 import { accountName, bankName, errorText, useData } from '../../../ui/data.tsx';
 import { host, localDate, plural } from '../../../ui/format.ts';
 import { Button, Card, EDGE, Field, Notice, Row, SheetHeader, Stats, Tile } from '../../../ui/kit.tsx';
 import { confirm } from '../../../ui/lock.tsx';
 import { Page } from '../../../ui/page.tsx';
+import { setReminder, useReminder } from '../../../ui/reminder';
 import { ICONS, useColors } from '../../../ui/theme.ts';
 import { WhereItLives } from '../../../ui/where.tsx';
 
 export default function Settings() {
   const { snapshot, connection, names, last4, error, loading, rename } = useData();
+  const reminder = useReminder();
+  const remind = () => void reminder.set(!reminder.on);
   const [erasing, setErasing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,6 +56,10 @@ export default function Settings() {
         </Card>
         <Card title="Data">
           <Row first tile={<Tile icon={ICONS.file} />} title="Imports" value={snapshot ? String(snapshot.imports.length) : undefined} opens onPress={() => router.push('/imports')} />
+          <Row
+            tile={<Tile icon={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} />} title="Month-end reminder" facts={[reminder.denied ? 'Notifications are off in iOS Settings' : 'Last day, 7 pm']}
+            label={`Month-end reminder, ${reminder.on ? 'on' : 'off'}`} hint={reminder.on ? 'Turns it off' : 'Turns it on'} onPress={remind} end={<Switch value={reminder.on} onValueChange={remind} />}
+          />
           <Row tile={<Tile icon={ICONS.link} />} title="Connect again" facts={[connection ? host(connection.url) : undefined]} opens onPress={() => router.push('/setup')} />
           <Row tile={<Tile icon={ICONS.export} />} title={exporting ? 'Exporting' : 'Export'} facts={['JSON, not encrypted']} opens onPress={snapshot && !exporting ? share : undefined} />
         </Card>
@@ -77,6 +84,7 @@ function Erase({ onClose }: { onClose: () => void }) {
     setProblem(null);
     try {
       await eraseAll();
+      await setReminder(false);
       router.replace('/setup');
     } catch (e) {
       setProblem(errorText(e));
@@ -96,7 +104,7 @@ function Erase({ onClose }: { onClose: () => void }) {
           {problem && (
             <Notice bad title="Erase did not finish" action={{
               title: 'Clear only this iPhone',
-              onPress: () => confirm('Clear only this iPhone?', 'Your server keeps its data.', 'Clear', async () => { await forget(); router.replace('/setup'); }),
+              onPress: () => confirm('Clear only this iPhone?', 'Your server keeps its data.', 'Clear', async () => { await forget(); await setReminder(false); router.replace('/setup'); }),
             }}>{problem}</Notice>
           )}
         </ScrollView>

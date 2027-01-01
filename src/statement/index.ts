@@ -1,5 +1,6 @@
 import { File } from 'expo-file-system';
 import { clearPickedFiles, extractPdf } from '../../modules/pdf-text';
+import { local } from '../local.ts';
 import { parseCsv, parsePdf } from './parse.ts';
 import type { MerchantRules, ReadResult } from './types.ts';
 
@@ -24,14 +25,14 @@ export async function readStatement(file: { uri: string; name: string }, passwor
   try {
     if (/\.pdf$/i.test(file.name)) {
       const pdf = await extractPdf(file.uri, password);
-      if (pdf.status === 'ok') return parsePdf(pdf.words, rules);
+      if (pdf.status === 'ok') return parsePdf(pdf.words, rules, local.salt());
       if (pdf.status === 'unreadable') return { status: 'unsupported', reason: 'No text could be read from this PDF. Scanned or damaged statements are not supported.' };
       keep = true;
       return pdf;
     }
     if (/\.(?:csv|txt|tsv)$/i.test(file.name)) {
       const bytes = isBlob(file.uri) ? new Uint8Array(await (await fetch(file.uri)).arrayBuffer()) : await new File(file.uri).bytes();
-      return parseCsv(new TextDecoder().decode(bytes), rules);
+      return parseCsv(new TextDecoder().decode(bytes), rules, local.salt());
     }
     return { status: 'unsupported', reason: 'Choose a PDF or CSV statement. Excel files are not supported.' };
   } catch {

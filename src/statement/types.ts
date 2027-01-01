@@ -6,8 +6,14 @@ export type PdfResult =
   | { status: 'ok'; words: PdfWord[] }
   | { status: 'needs_password' } | { status: 'wrong_password' } | { status: 'unreadable' };
 
-/** `merchant` is already redacted; it stays on the phone and is never uploaded. */
-export type ParsedTxn = Txn & { merchant: string };
+/** All but the Txn stays on the phone and is never uploaded. `merchant` is already redacted. */
+export type ParsedTxn = Txn & {
+  merchant: string;
+  /** Salted key of a payee without a name of their own, such as "Transfer to person". */
+  payee?: string;
+  /** The user picked this category by hand while reviewing. */
+  chosen?: boolean;
+};
 /** Numbers only, never statement text, so it is safe to show. */
 export type StatementCheck = {
   /** As printed, or else worked out from the first row's balance. Negative when money is owed (a credit card). */
@@ -46,7 +52,7 @@ export type ReadResult =
   | { status: 'ok'; statement: ParsedStatement }
   | { status: 'needs_password' } | { status: 'wrong_password' }
   | { status: 'unsupported'; reason: string }; // reason is safe to show; never contains statement text
-/** Learned corrections: merchant name -> category. */
+/** Learned corrections: merchant name, or key of a payee (ruleKey() in classify.ts) -> category. */
 export type MerchantRules = Record<string, Txn['category']>;
 // src/statement/index.ts exports:
 //   readStatement(file: { uri: string; name: string }, password: string | undefined, rules: MerchantRules): Promise<ReadResult>

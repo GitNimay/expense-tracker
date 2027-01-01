@@ -2,14 +2,19 @@
 // and no field is free text, so statement text, names and account numbers cannot travel.
 import { z } from 'zod';
 
+/** In the order they are offered. Stored data uses these names, so one may be added but never renamed or removed.
+ *  The database takes one or two words of letters, up to 14; this list is what the Worker enforces. */
 export const CATEGORIES = [
-  'Food', 'Groceries', 'Travel', 'Fuel', 'Healthcare', 'Shopping', 'Bills', 'Rent', 'Entertainment',
-  'Education', 'Insurance', 'Investments', 'Cash', 'Transfers', 'Income', 'Other',
+  'Food', 'Groceries', 'Shopping', 'Home', 'Rent', 'Bills', 'Subscriptions', 'Travel', 'Fuel', 'Healthcare', 'Personal care',
+  'Education', 'Entertainment', 'Gifts', 'People', 'Insurance', 'Loans', 'Taxes', 'Charges', 'Cash',
+  'Investments', 'Card bills', 'Transfers', 'Income', 'Other',
 ] as const;
 export const BANKS = ['HDFC', 'ICICI', 'SBI', 'Axis', 'Kotak', 'Other'] as const;
 
-/** Money received, set aside or moved. Never counted as spending; flowOf() in analytics.ts says which. */
-export const NON_SPENDING: readonly Category[] = ['Transfers', 'Investments', 'Income'];
+/** Money received, set aside or moved. Never counted as spending; flowOf() in analytics.ts says which.
+ *  A card bill pays for purchases that the card's own statement lists, so counting it too would count them twice.
+ *  Money sent to a person is spending: a statement cannot show it coming back. */
+export const NON_SPENDING: readonly Category[] = ['Investments', 'Card bills', 'Transfers', 'Income'];
 
 const isoDate = z.iso.date();
 export const Txn = z.strictObject({
@@ -30,11 +35,14 @@ export const ImportRequest = z.strictObject({
   reconciled: z.boolean(),
   txns: z.array(Txn).min(1).max(3000),
 }).refine((r) => r.periodStart <= r.periodEnd, 'Period is reversed');
-export const CategoryPatch = z.strictObject({ id: z.string().max(120), category: z.enum(CATEGORIES) });
+const CategoryChange = z.strictObject({ id: z.string().max(120), category: z.enum(CATEGORIES) });
+/** One change, or many that are stored together or not at all. */
+export const CategoryPatch = z.union([CategoryChange, z.strictObject({ changes: z.array(CategoryChange).min(1).max(3000) })]);
 
 export type Category = (typeof CATEGORIES)[number];
 export type Bank = (typeof BANKS)[number];
 export type Txn = z.infer<typeof Txn>;
+export type CategoryChange = z.infer<typeof CategoryChange>;
 export type Account = z.infer<typeof Account>;
 export type ImportRequest = z.infer<typeof ImportRequest>;
 export type StoredTxn = Txn & { id: string; accountId: string };
@@ -53,6 +61,6 @@ export const txnId = (accountId: string, t: Omit<Txn, 'category'>) =>
  *   GET    /data           -> Snapshot
  *   POST   /imports        ImportRequest -> ImportResult
  *   DELETE /imports/:id    -> 204 (removes transactions no other import contains)
- *   PATCH  /transactions   CategoryPatch -> 204
+ *   PATCH  /transactions   CategoryPatch -> 204 (one: 404 if unknown; many: unknown ids are skipped)
  *   DELETE /data           -> 204 (erases everything)
  * Errors: { error: string } with 400/401/404/413/500. */

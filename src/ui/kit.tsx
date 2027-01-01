@@ -1,13 +1,14 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, type PropsWithChildren, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type PropsWithChildren, type ReactNode } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
-  type ColorValue, type TextInputProps, type TextProps, type ViewStyle,
+  ActivityIndicator, FlatList, Modal, Pressable, type PressableProps, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  type ColorValue, type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
 } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { formatINR } from '../analytics.ts';
 import type { Category } from '../contract.ts';
+import { tick } from './haptics.ts';
 import { categoryIcon, fade, FONT, ICONS, useColors, useTints, type IconName } from './theme.ts';
 
 /** Distance from the edge of the screen to everything on it. */
@@ -100,6 +101,29 @@ export function CategoryTile({ category, size }: { category: Category; size?: nu
   return <Tile icon={categoryIcon(category)} color={useTints()(category)} size={size} />;
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const TOUCH = { duration: 260, dampingRatio: 0.72 };
+/** Everything that can be pressed gives a little under the finger and springs back, from wherever it is. */
+export function Press({ style, sink = 0.96, dim = 0.7, ...rest }: Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; /** Size when held. */ sink?: number; /** Opacity when held. */ dim?: number }) {
+  const held = useSharedValue(0);
+  const give = useAnimatedStyle(() => ({ opacity: 1 - held.value * (1 - dim), transform: [{ scale: 1 - held.value * (1 - sink) }] }));
+  return <AnimatedPressable {...rest} onPressIn={() => { held.value = withSpring(1, TOUCH); }} onPressOut={() => { held.value = withSpring(0, TOUCH); }} style={[style, give]} />;
+}
+
+/** Words that change in place rise into it. `of` is what they say. */
+export function Swap({ of, children, style }: PropsWithChildren<{ of: string; style?: ViewStyle }>) {
+  const still = useReducedMotion();
+  const shown = useRef(of);
+  const t = useSharedValue(1);
+  useLayoutEffect(() => {
+    if (shown.current === of) return;
+    shown.current = of;
+    if (!still) { t.value = 0; t.value = withSpring(1, { duration: 480, dampingRatio: 0.9 }); }
+  }, [of, still, t]);
+  const rise = useAnimatedStyle(() => ({ opacity: t.value, transform: [{ translateY: (1 - t.value) * 8 }] }));
+  return <Animated.View style={[style, rise]}>{children}</Animated.View>;
+}
+
 type ButtonProps = {
   title: string; onPress: () => void; label?: string; icon?: IconName; busy?: boolean; disabled?: boolean;
   /** `main` is the one action a screen is for and fills the width. */
@@ -112,18 +136,19 @@ export function Button({ title, onPress, label, icon, kind = 'soft', on, busy, d
   const color = solid ? c.onInk : kind === 'danger' ? c.fail : c.ink;
   const off = busy || disabled;
   return (
-    <Pressable
+    <Press
       accessibilityRole="button" accessibilityLabel={label ?? title} accessibilityState={{ busy, disabled: off, selected: on }} disabled={off} onPress={onPress}
       hitSlop={main ? 0 : { top: 6, bottom: 6, left: 3, right: 3 }}
-      style={({ pressed }) => [
+      sink={main ? 0.975 : 0.95} style={[
         s.button, main ? { minHeight: 52, paddingHorizontal: 20 } : { minHeight: 34, paddingHorizontal: 14 },
         { backgroundColor: solid ? c.ink : c.paper },
-        { opacity: disabled && !busy ? 0.35 : pressed ? 0.75 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
       ]}>
-      {busy && <ActivityIndicator size="small" color={color} />}
-      <T v={main ? 'heading' : 'label'} color={color} numberOfLines={2} style={{ flexShrink: 1 }}>{title}</T>
-      {icon && <Icon name={icon} size={11} color={solid ? c.onInk : c.text3} />}
-    </Pressable>
+      <View style={[s.inside, { opacity: disabled && !busy ? 0.35 : 1 }]}>
+        {busy && <ActivityIndicator size="small" color={color} />}
+        <T v={main ? 'heading' : 'label'} color={color} numberOfLines={2} style={{ flexShrink: 1 }}>{title}</T>
+        {icon && <Icon name={icon} size={11} color={solid ? c.onInk : c.text3} />}
+      </View>
+    </Press>
   );
 }
 
@@ -137,11 +162,12 @@ export function Glass({ children, style }: PropsWithChildren<{ style: ViewStyle 
 /** Round button for a bare symbol. */
 export function IconButton({ icon, label, onPress, disabled, size = 40 }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean; size?: number }) {
   return (
-    <Pressable
+    // Glass has the iPhone's own give, so nothing is added to it.
+    <Press
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={Math.max(0, (44 - size) / 2)}
-      style={({ pressed }) => ({ opacity: disabled ? 0.3 : pressed && !glass ? 0.6 : 1 })}>
-      <Glass style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={Math.round(size * 0.4)} /></Glass>
-    </Pressable>
+      sink={glass ? 1 : 0.9} dim={glass ? 1 : 0.7}>
+      <Glass style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.3 : 1 }}><Icon name={icon} size={Math.round(size * 0.4)} /></Glass>
+    </Press>
   );
 }
 
@@ -153,13 +179,13 @@ export function Chips<V extends string | null>({ options, selected, onPick }: { 
       {options.map((o) => {
         const on = o.on ?? o.value === selected;
         return (
-          <Pressable
+          <Press
             key={String(o.value)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={o.label} accessibilityHint={o.hint} onPress={() => onPick(o.value)} hitSlop={{ top: 5, bottom: 5 }}
-            style={({ pressed }) => [s.button, { minHeight: 34, paddingHorizontal: 13, backgroundColor: on ? c.ink : c.paper, opacity: pressed ? 0.7 : 1 }]}>
+            sink={0.94} dim={1} style={[s.button, { minHeight: 34, paddingHorizontal: 13, backgroundColor: on ? c.ink : c.paper, transitionProperty: 'backgroundColor', transitionDuration: 220 } as ViewStyle]}>
             {o.color && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: o.color }} />}
             <T color={on ? c.onInk : c.ink}>{o.label}</T>
             {o.menu && <Icon name={ICONS.menu} size={10} color={on ? c.onInk : c.text3} />}
-          </Pressable>
+          </Press>
         );
       })}
     </ScrollView>
@@ -202,10 +228,10 @@ export function Row({ title, facts, value, under, tile, chart, end, onPress, ope
   const c = useColors();
   const shown = facts?.filter(Boolean);
   return (
-    <Pressable
+    <Press
       accessible accessibilityRole={onPress ? 'button' : undefined} accessibilityState={on === undefined ? undefined : { selected: on }}
       accessibilityLabel={label ?? [title, typeof value === 'string' && value, under, ...(shown ?? [])].filter(Boolean).join(', ')} accessibilityHint={hint} disabled={!onPress} onPress={onPress}
-      style={({ pressed }) => [s.row, !!chart && { alignItems: 'flex-start' }, { opacity: pressed ? 0.45 : 1 }]}>
+      sink={0.985} dim={0.5} style={[s.row, !!chart && { alignItems: 'flex-start' }]}>
       {chart && tile ? <View style={{ marginVertical: -4 }}>{tile}</View> : tile /* level with the name, not with name and chart together */}
       {/* The rule starts where the words start. */}
       {!first && <View style={{ position: 'absolute', top: 0, right: 0, left: tile ? 40 : 0, height: StyleSheet.hairlineWidth, backgroundColor: c.edge }} />}
@@ -226,7 +252,7 @@ export function Row({ title, facts, value, under, tile, chart, end, onPress, ope
       </View>
       {end}
       {opens && <Icon name={ICONS.next} size={11} color={c.sign} />}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -299,7 +325,7 @@ export function PickSheet<V extends string | null>({ title, note, options, selec
               <ListItem first={index === 0} last={index === options.length - 1}>
                 <Row
                   first={index === 0} title={item.label} facts={[item.note]} tile={item.tile} on={on} end={on && <Icon name={ICONS.check} size={14} />}
-                  label={[item.label, item.note].filter(Boolean).join(', ')} onPress={() => { onPick(item.value); onClose(); }}
+                  label={[item.label, item.note].filter(Boolean).join(', ')} onPress={() => { tick(); onPick(item.value); onClose(); }}
                 />
               </ListItem>
             );
@@ -325,6 +351,7 @@ export function SheetHeader({ title, note, onClose, close = 'Cancel' }: { title:
 
 const s = StyleSheet.create({
   button: { borderRadius: 999, paddingVertical: 7, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
+  inside: { flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', flexShrink: 1 },
   row: { minHeight: 52, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 2 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 10 },
@@ -337,15 +364,15 @@ export function Stats({ items }: { items: { value: ReactNode; label: string; col
   return (
     <View style={{ marginTop: 20, flexDirection: roomy ? 'row' : 'column', gap: 16 }}>
       {items.map(({ value, label, color, icon, say, onPress }) => (
-        <Pressable
+        <Press
           key={label} accessible accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={say ?? `${label}, ${value}`} disabled={!onPress} onPress={onPress} hitSlop={6}
-          style={({ pressed }) => [{ gap: 3, minHeight: 44, opacity: pressed ? 0.45 : 1 }, roomy && { flex: 1 }]}>
+          style={[{ gap: 3, minHeight: 44 }, roomy && { flex: 1 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             {icon && <Icon name={icon} size={11} color={color ?? c.text3} />}
             <T v="small" color={c.text3}>{label}</T>
           </View>
-          {typeof value === 'string' ? <T v="heading" num numberOfLines={1} adjustsFontSizeToFit>{value}</T> : value}
-        </Pressable>
+          <Swap of={say ?? String(value)}>{typeof value === 'string' ? <T v="heading" num numberOfLines={1} adjustsFontSizeToFit>{value}</T> : value}</Swap>
+        </Press>
       ))}
     </View>
   );

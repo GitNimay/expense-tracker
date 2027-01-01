@@ -1,16 +1,38 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 import { addMonths, dataThrough, monthsPresent } from '../analytics.ts';
 import { api, getConnection, saveConnection, type Connection } from '../api.ts';
-import type { Account, Category, Snapshot, StoredTxn } from '../contract.ts';
+import { txnId, type Account, type Category, type CategoryChange, type ImportRequest, type Snapshot, type StoredTxn } from '../contract.ts';
 import { local } from '../local.ts';
-import { GENERIC } from '../statement/categorize.ts';
+import { CARD_PAYMENT, GENERIC } from '../statement/categorize.ts';
+import { learnKey, mislabelled, others, reread, ruleKey } from '../statement/classify.ts';
+import type { MerchantRules, ParsedTxn } from '../statement/types.ts';
 import { localDate } from './format.ts';
 
-/** Labels shared by many unrelated payments: one correction says nothing about the next. */
-export const isGeneric = (merchant: string) => GENERIC.includes(merchant);
+/** How to speak of everyone a correction reaches. The labels in GENERIC are shared by many who have nothing to do with each other. */
+export const payeeName = (merchant: string) => (GENERIC.includes(merchant) ? 'this payee' : merchant);
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
-const onPhone = () => ({ merchants: local.merchants(), names: local.names(), last4: local.last4() });
+const onPhone = () => ({ merchants: local.merchants(), payees: local.payees(), chosen: local.chosen(), names: local.names(), last4: local.last4() });
+const recoloured = (s: Snapshot | null, changes: CategoryChange[]) => {
+  const to = new Map(changes.map((c) => [c.id, c.category]));
+  return s && { ...s, txns: s.txns.map((t) => ({ ...t, category: to.get(t.id) ?? t.category })) };
+};
+/** Once per phone: payments an earlier version mistook for card bills become investments. Resolves to what it changed.
+ *  Says nothing: offline it changes nothing, and is tried again with the next load. */
+async function correctOldLabels({ txns }: Snapshot): Promise<CategoryChange[]> {
+  if (local.corrected()) return [];
+  const changes = mislabelled(txns, local.merchants(), local.rules()).map((t) => ({ id: t.id, category: 'Investments' as const }));
+  try {
+    if (changes.length) {
+      local.addRule(CARD_PAYMENT, 'Investments'); // first: if the app closes half-way, the next start still moves the rest
+      await api.setCategories(changes);
+    }
+    local.setCorrected();
+    return changes;
+  } catch {
+    return [];
+  }
+}
 
 function useStore() {
   const [connection, setConnection] = useState<Connection | null>();
@@ -21,12 +43,13 @@ function useStore() {
   const [loadedAt, setLoadedAt] = useState(0);
   const [picked, setMonth] = useState<string | null>(null);
 
-  const show = (s: Snapshot) => {
+  const show = useCallback((s: Snapshot) => {
     setSnapshot(s);
     setLoadedAt(Date.now());
     setError(null);
     setPhone(onPhone());
-  };
+    void correctOldLabels(s).then((changes) => changes.length && setSnapshot((now) => recoloured(now, changes)));
+  }, []);
   const reload = useCallback(async () => {
     setLoading(true);
     try {
@@ -38,7 +61,7 @@ function useStore() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [show]);
 
   useEffect(() => {
     getConnection().then((c) => {
@@ -68,17 +91,51 @@ function useStore() {
       show(s);
       setConnection(c);
     },
-    async recategorise(t: StoredTxn, category: Category) {
-      const put = (to: Category) => setSnapshot((s) => s && { ...s, txns: s.txns.map((x) => (x.id === t.id ? { ...x, category: to } : x)) });
-      put(category);
+    /** The other payments to the same merchant or payee that recategorise(t, category, true) would change too. */
+    others: (t: StoredTxn, category: Category) => others(t, category, snapshot?.txns ?? [], phone),
+    /** Changes `t`, and with `everywhere` also others(t, category). Either way it is remembered for the next statements
+     *  when learnKey() has something to remember it by. Resolves to how many were changed. */
+    async recategorise(t: StoredTxn, category: Category, everywhere = false) {
+      const rows = [t, ...(everywhere ? others(t, category, snapshot?.txns ?? [], phone) : [])];
+      const changes = rows.map(({ id }) => ({ id, category }));
+      setSnapshot((s) => recoloured(s, changes));
       try {
-        await api.setCategory(t.id, category);
+        await api.setCategories(changes);
       } catch (e) {
-        put(t.category);
+        setSnapshot((s) => recoloured(s, rows));
         throw e;
       }
-      const merchant = phone.merchants[t.id];
-      if (merchant && !isGeneric(merchant)) local.addRule(merchant, category);
+      local.choose([t.id]);
+      const key = learnKey(t.direction, phone.merchants[t.id], phone.payees[t.id]);
+      if (key) local.addRule(key, category);
+      setPhone(onPhone());
+      return rows.length;
+    },
+    /** Saves a reviewed statement: `rows` are its transactions in the order of `request.txns`. Rows already stored get the
+     *  better category and name, and keep a category the user chose. `learned` is keyed by learnKey().
+     *  `improved` counts the stored rows whose category changed. */
+    async saveImport(request: ImportRequest, rows: ParsedTxn[], learned: MerchantRules = {}) {
+      const { txns } = snapshot ?? (await api.load()); // without it, nothing says what the user chose
+      const stored = new Map(txns.map((t) => [t.id, t.category]));
+      const { merchants, chosen } = onPhone();
+      const ids = rows.map((t) => txnId(request.account.id, t));
+      const settled = rows.map((t, i) => {
+        const category = stored.get(ids[i]);
+        if (!category) return t.category;
+        const byHand = Object.hasOwn(chosen, ids[i]);
+        // Corrected along with the row that was tapped: as good as tapped, unless it was set by hand before.
+        const along = !byHand && learned[ruleKey(t.merchant, t.payee) ?? ''] === t.category;
+        return reread({ ...t, chosen: t.chosen || along }, category, merchants[ids[i]], byHand);
+      });
+      // Before the import, while this phone still has the old names: they say what may be replaced if this is tried again.
+      const changes = ids.map((id, i) => ({ id, category: settled[i] })).filter((c) => stored.has(c.id) && stored.get(c.id) !== c.category);
+      if (changes.length) await api.setCategories(changes);
+      const result = await api.import({ ...request, txns: request.txns.map((t, i) => ({ ...t, category: settled[i] })) });
+      local.addMerchants(Object.fromEntries(rows.map((t, i) => [ids[i], t.merchant])));
+      local.addPayees(Object.fromEntries(rows.flatMap((t, i) => (t.payee ? [[ids[i], t.payee]] : []))));
+      local.choose(ids.filter((_, i) => rows[i].chosen));
+      for (const [key, category] of Object.entries(learned)) local.addRule(key, category);
+      return { ...result, improved: changes.length };
     },
     async undoImport(id: string) {
       await api.undoImport(id);

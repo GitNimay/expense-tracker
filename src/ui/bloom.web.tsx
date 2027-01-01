@@ -2,8 +2,8 @@
 // node_modules/canvaskit-wasm/bin/full/canvaskit.wasm to public/ once.
 import { WithSkiaWeb } from '@shopify/react-native-skia/lib/module/web';
 import type { ComponentType } from 'react';
-import type { SwarmProps } from './swarm-canvas.tsx';
+import type { BloomProps } from './bloom-canvas.tsx';
 
-const load = () => import('./swarm-canvas.tsx').then((m) => ({ default: m.Swarm as ComponentType<object> }));
+const load = () => import('./bloom-canvas.tsx').then((m) => ({ default: m.Bloom as ComponentType<object> }));
 const opts = { locateFile: (file: string) => `/${file}` };
-export const Swarm = (props: SwarmProps) => <WithSkiaWeb getComponent={load} opts={opts} componentProps={props} />;
+export const Bloom = (props: BloomProps) => <WithSkiaWeb getComponent={load} opts={opts} componentProps={props} />;
