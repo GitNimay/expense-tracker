@@ -46,11 +46,13 @@ jobs:
           path: |
             ~/.gradle/caches/build-cache-1
             ~/.cache/ccache
-            /tmp/metro-cache
           key: android-${{ inputs.environment }}-${{ github.sha }}
           restore-keys: |
             android-${{ inputs.environment }}-
             android-
+      # Never shared between environments: EXPO_PUBLIC_ENVIRONMENT is already written into what it holds.
+      - uses: actions/cache@v6
+        with: { path: /tmp/metro-cache, key: 'metro-android-${{ inputs.environment }}-${{ github.sha }}', restore-keys: 'metro-android-${{ inputs.environment }}-' }
       - run: command -v ccache || sudo apt-get install -qy ccache > /dev/null
       - name: Compile
         working-directory: android
@@ -59,10 +61,12 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
           CCACHE_DIR: /home/runner/.cache/ccache
+          CCACHE_SLOPPINESS: pch_defines,time_macros # half of the C++ is compiled with a precompiled header
         run: |
           export JAVA_HOME=$JAVA_HOME_17_X64
-          ./gradlew assembleRelease --build-cache --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a
-          ccache -s
+          ./gradlew assembleRelease --build-cache --console=plain -PreactNativeArchitectures=arm64-v8a \
+            -Dorg.gradle.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1g'
+          ccache -svv
       - uses: actions/upload-artifact@v7
         with: { name: apk-unsigned, path: android/app/build/outputs/apk/release/app-release.apk, retention-days: 1, if-no-files-found: error }
 
