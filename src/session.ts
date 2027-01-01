@@ -35,6 +35,15 @@ export async function codeSaved() {
   if (mine) await session.set({ token: mine.token, email: mine.email });
 }
 
+/** Kept like the first one: shown until it is saved, also when the app is closed. False if the password was wrong. */
+export async function newRecoveryCode(password: string) {
+  const answer = await api.newRecoveryCode(await stretch(...stretchInput(await signedIn(), password)));
+  const mine = answer && (await session.get());
+  if (!mine) return false;
+  await session.set({ ...mine, recoveryCode: answer.recoveryCode });
+  return true;
+}
+
 const signedIn = async () => {
   const mine = await session.get();
   if (!mine) throw new Error('Nobody is signed in');

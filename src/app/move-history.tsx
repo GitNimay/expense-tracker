@@ -20,7 +20,7 @@ export default function MoveHistory() {
   const other = () => void changeAccount().catch(fail);
   const without = () => {
     const names = local.owner() !== email && local.precious() ? ` The merchant names, account names and rules on this ${PHONE} belong to it and are deleted.` : '';
-    confirm('Go on without it?', `The earlier history stays on the server.${names}`, 'Go on without it', () => void leaveHistory().catch(fail), !!names);
+    confirm('Go on without it?', `The earlier history is not deleted.${names}`, 'Go on without it', () => void leaveHistory().catch(fail), !!names);
   };
 
   if (state === 'moving') {
@@ -45,7 +45,7 @@ export default function MoveHistory() {
         {state !== 'taken' && <Button title="Use another account" onPress={other} />}
         {typeof state === 'string' && <Button title="Go on without it" onPress={without} />}
       </View>
-      {typeof state === 'string' && <T v="small" color={c.text3} style={{ marginTop: 28, textAlign: 'center' }}>{`Nothing is lost, on the server or on this ${PHONE}.`}</T>}
+      {typeof state === 'string' && <T v="small" color={c.text3} style={{ marginTop: 28, textAlign: 'center' }}>Nothing is lost.</T>}
     </Door>
   );
 }

@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import { ApiError, type AuthRoute, type OldKey } from './account.ts';
+import { ApiError, importProblem, type AuthRoute, type OldKey } from './account.ts';
 import type { CategoryChange, ImportRequest, ImportResult, Session, Snapshot } from './contract.ts';
 import { SERVER as BUILT_IN } from './environment.ts';
 
@@ -65,10 +65,20 @@ async function call<T>(method: string, path: string, body?: unknown, checks = fa
 }
 /** After a 401 to a request with a secret: returns if that was wrong, and throws if it was the session. */
 const stillSignedIn = () => call<unknown>('GET', '/auth/me');
+/** With the password once more: false if it was wrong. */
+async function withPassword<T>(method: string, path: string, key: string): Promise<T | false> {
+  try {
+    return await call<T>(method, path, { key }, true);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 401)) throw e;
+    await stillSignedIn();
+    return false;
+  }
+}
 
 export const api = {
   load: () => call<Snapshot>('GET', '/data'),
-  import: (r: ImportRequest) => call<ImportResult>('POST', '/imports', r),
+  import: (r: ImportRequest) => call<ImportResult>('POST', '/imports', r).catch((e) => { throw importProblem(e); }),
   undoImport: (id: string) => call<void>('DELETE', `/imports/${encodeURIComponent(id)}`),
   /** All of them or none, up to 3000 at once; a longer list goes in parts, and sending it again is harmless. */
   async setCategories(changes: CategoryChange[]) {
@@ -92,14 +102,7 @@ export const api = {
     }
   },
   /** False if the password was wrong. */
-  async deleteAccount(key: string): Promise<boolean> {
-    try {
-      await call<void>('DELETE', '/account', { key }, true);
-      return true;
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) throw e;
-      await stillSignedIn();
-      return false;
-    }
-  },
+  deleteAccount: async (key: string) => (await withPassword<void>('DELETE', '/account', key)) !== false,
+  /** The one before stops working. False if the password was wrong. */
+  newRecoveryCode: (key: string) => withPassword<{ recoveryCode: string }>('POST', '/auth/recovery', key),
 };

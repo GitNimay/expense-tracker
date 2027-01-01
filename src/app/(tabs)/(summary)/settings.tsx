@@ -3,6 +3,7 @@ import { router, Stack } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useState, type PropsWithChildren } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, View } from 'react-native';
+import { ApiError } from '../../../account.ts';
 import { local, type Look } from '../../../local.ts';
 import { EnvironmentLabel } from '../../../ui/auth.tsx';
 import { accountName, errorText, useData } from '../../../ui/data.tsx';
@@ -27,7 +28,7 @@ export default function Settings() {
   const remind = () => void reminder.set(!reminder.on);
   const [look, pickLook] = useState(local.look);
   const [erasing, setErasing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [asking, setAsking] = useState<keyof typeof WITH_PASSWORD | null>(null);
   const [privacy, setPrivacy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -100,13 +101,14 @@ export default function Settings() {
 
         <Group title="Account">
           <Row first tile={<Tile icon={ICONS.person} />} title={email ?? ''} label={`Signed in as ${email}`} />
+          <Row tile={<Tile icon={{ ios: 'key.fill', android: 'key', web: 'key' }} />} title="New recovery code" opens onPress={() => setAsking('code')} />
           <Row tile={<Tile icon={ICONS.leave} />} title="Sign out" onPress={leave} />
-          <Row tile={<Tile icon={ICONS.trash} />} title="Delete account" opens onPress={() => setDeleting(true)} />
+          <Row tile={<Tile icon={ICONS.trash} />} title="Delete account" opens onPress={() => setAsking('delete')} />
         </Group>
 
         <View style={{ marginTop: 44, marginBottom: 20, alignItems: 'center' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
         <EnvironmentLabel />
-        {deleting && <DeleteAccount onClose={() => setDeleting(false)} />}
+        {asking && <WithPassword what={asking} onClose={() => setAsking(null)} />}
         {erasing && <Erase onClose={() => setErasing(false)} />}
         {privacy && (
           <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPrivacy(false)} allowSwipeDismissal>
@@ -155,7 +157,7 @@ function Erase({ onClose }: { onClose: () => void }) {
   return (
     <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal={!busy}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
-        <SheetHeader title="Erase everything" note={`All history, on the server and this ${PHONE}. Your account stays. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
+        <SheetHeader title="Erase everything" note={`All history, online and on this ${PHONE}. Your account stays. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           {snapshot && <Stats items={[{ value: String(snapshot.txns.length), label: 'Transactions' }, { value: String(snapshot.accounts.length), label: 'Accounts' }]} />}
           <View style={{ marginTop: 20, marginBottom: 12 }}>
@@ -169,29 +171,39 @@ function Erase({ onClose }: { onClose: () => void }) {
   );
 }
 
-function DeleteAccount({ onClose }: { onClose: () => void }) {
+const WITH_PASSWORD = {
+  delete: { title: 'Delete account', note: `and all its history, online and on this ${PHONE}. Cloudflare keeps a recovery copy for 7 days.`, failed: 'Account not deleted' },
+  code: { title: 'New recovery code', note: 'The old code stops working.', failed: 'No new code' },
+};
+
+/** What needs the password once more. */
+function WithPassword({ what, onClose }: { what: keyof typeof WITH_PASSWORD; onClose: () => void }) {
   const c = useColors();
-  const { email, deleteAccount } = useData();
+  const { email, deleteAccount, newRecoveryCode } = useData();
+  const { title, note, failed } = WITH_PASSWORD[what];
+  const deletes = what === 'delete';
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const remove = async () => {
+  const submit = async () => {
     setBusy(true);
     setWrong(false);
     setProblem(null);
     try {
-      if (await deleteAccount(password)) return; // the app goes back to signing in
+      if (await (deletes ? deleteAccount : newRecoveryCode)(password)) return; // the app goes to signing in, or to the code
       setWrong(true);
     } catch (e) {
-      setProblem(errorText(e));
+      // Without an answer nobody knows whether it was done.
+      const unsure = !deletes && !(e instanceof ApiError && e.status > 0);
+      setProblem(unsure ? `${errorText(e)} Your old code may have stopped working.` : errorText(e));
     }
     setBusy(false);
   };
   return (
     <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal={!busy}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
-        <SheetHeader title="Delete account" note={`${email} and all its history, on the server and this ${PHONE}. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
+        <SheetHeader title={title} note={deletes ? `${email} ${note}` : note} onClose={onClose} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           <View style={{ marginTop: 20, marginBottom: 20 }}>
             <Field
@@ -199,8 +211,8 @@ function DeleteAccount({ onClose }: { onClose: () => void }) {
               textContentType="password" autoComplete="current-password" returnKeyType="done"
             />
           </View>
-          <View style={{ alignItems: 'center' }}><Button kind="danger" title="Delete account" busy={busy} disabled={!password} onPress={remove} /></View>
-          {problem && <Notice bad title="Account not deleted">{problem}</Notice>}
+          <View style={{ alignItems: deletes ? 'center' : 'stretch' }}><Button kind={deletes ? 'danger' : 'main'} title={title} busy={busy} disabled={!password} onPress={submit} /></View>
+          {problem && <Notice bad title={failed}>{problem}</Notice>}
         </ScrollView>
       </KeyboardAvoidingView>
     </Modal>

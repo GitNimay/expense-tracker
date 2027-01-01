@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { beforeEach, test } from 'node:test';
-import { ApiError, authProblem, cleanCode, cleanEmail, mayStay, passwordProblem, sameServer, showCode, stageOf, stretchInput } from '../src/account.ts';
+import { ApiError, authProblem, importProblem, cleanCode, cleanEmail, mayStay, passwordProblem, sameServer, showCode, stageOf, stretchInput } from '../src/account.ts';
 import { Credentials, Reset } from '../src/schema.ts';
 import { ask, OLD_KEY, send, statement, txn } from './server.ts';
 import { stretch } from '../modules/stretch-key/index.web.ts';
@@ -69,6 +69,7 @@ function serve(method: string, path: string, token: string | undefined, body: Re
     if (!before.owner) { before.owner = email; users[email].history = before.history!; before.history = null; }
     return [204];
   }
+  if (path === '/auth/recovery') return users[email].key === body.key ? [200, { recoveryCode: (users[email].code = newCode()) }] : [401];
   if (path === '/account') { if (users[email].key !== body.key) return [401]; delete users[email]; for (const t in sessions) if (sessions[t] === email) delete sessions[t]; return [204]; }
   if (path === '/data') { if (method === 'GET') return [200, users[email].history]; users[email].history = NOTHING as unknown as typeof HISTORY; return [204]; }
   return [404];
@@ -151,7 +152,12 @@ test('what is said when it fails', () => {
   assert.equal(said('signin', 429, '870'), 'Too many attempts. Try again in 15 minutes.');
   assert.equal(said('signin', 429, '30'), 'Too many attempts. Try again in a minute.');
   assert.equal(said('signin', 429), 'Too many attempts. Try again in a few minutes.');
-  assert.match(said('signin', 0), /^Can't reach the server/);
+  assert.match(said('signin', 0), /^Can't connect/);
+  const imported = (status: number, after?: string) => (importProblem(new ApiError(status, after)) as Error).message;
+  assert.equal(imported(429, '27000'), 'Daily limit reached. Try again in 8 hours.');
+  assert.equal(imported(429), 'Daily limit reached. Try again tomorrow.');
+  assert.equal(imported(403), 'Your account is full. Undo an older import to make room.');
+  assert.match(imported(500), /error 500/);
 });
 
 test('whose data it is, and where the old key may go', () => {
@@ -257,7 +263,7 @@ test('a key retired after the move, whose answer got lost, still ends with the n
   await phone.authenticate('signup', A, PASSWORD);
   await phone.codeSaved();
   cut = 'after';
-  await assert.rejects(phone.moveHistory(), /Can't reach/);
+  await assert.rejects(phone.moveHistory(), /Can't connect/);
   cut = null;
   before.token = null;
   assert.equal(await phone.moveHistory(), 'moved');
@@ -329,6 +335,29 @@ test('deleting the account asks for the right password; erasing keeps the accoun
   refuse = null;
   assert.equal(await phone.deleteAccount(PASSWORD), true);
   assert.deepEqual([await stage(), Object.keys(users), keychain.size], ['out', [], 0]);
+});
+
+test('a new recovery code: asks for the password, is shown until it is saved, and can be asked for again if the answer is lost', async () => {
+  await phone.authenticate('signup', A, PASSWORD);
+  await phone.codeSaved();
+  await phone.who();
+  local.setName(ACCOUNT, 'Salary');
+  const first = users[A].code;
+  assert.equal(await phone.newRecoveryCode('not the password'), false);
+  assert.deepEqual([await stage(), users[A].code], ['in', first]);
+  cut = 'after';
+  await assert.rejects(phone.newRecoveryCode(PASSWORD), /Can't connect/);
+  cut = null;
+  assert.equal(await stage(), 'in');
+  assert.equal(await phone.newRecoveryCode(PASSWORD), true);
+  assert.equal(await stage(), 'code');
+  assert.equal((await phone.who()).session!.recoveryCode, users[A].code);
+  assert.notEqual(users[A].code, first);
+  await phone.codeSaved();
+  assert.deepEqual([await stage(), local.names()[ACCOUNT]], ['in', 'Salary']);
+  delete sessions[(await phone.who()).session!.token];
+  await assert.rejects(phone.newRecoveryCode(PASSWORD), /Sign in again/); // the session, and not a wrong password
+  assert.equal(await stage(), 'out');
 });
 
 test('a Keychain that cannot be read is not taken for being signed out', async () => {

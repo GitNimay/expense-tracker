@@ -129,6 +129,12 @@ function useStore() {
       if (done) await sync();
       return done;
     },
+    /** False if the password was wrong. */
+    async newRecoveryCode(password: string) {
+      const done = await account.newRecoveryCode(password);
+      if (done) await sync();
+      return done;
+    },
     /** A pairing link, before signing in: its key waits for the account. */
     async keepOldKey(link: OldKey) {
       await oldKey.set(link);
