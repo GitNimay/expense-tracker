@@ -1,0 +1,52 @@
+name: TEMPORARY Android app
+on: { push: { branches: [android-native] } }
+permissions: { contents: read }
+env: { EXPO_NO_TELEMETRY: 1 }
+concurrency: { group: tmp-android-app, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, package-manager-cache: false }
+      - id: modules
+        uses: actions/cache@v6
+        with: { path: node_modules, key: "modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}" }
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.cache/ccache
+            /tmp/metro-cache
+          key: tmp-android-${{ github.sha }}
+          restore-keys: tmp-android-
+      - run: command -v ccache || sudo apt-get install -qy ccache > /dev/null
+      - name: Invented server on the runner may be plain http, in this build only
+        run: |
+          [ -f scripts/tmp/patch.sh ] && bash scripts/tmp/patch.sh || true
+          npx expo prebuild -p android --no-install
+          [ -f scripts/tmp/patch-native.sh ] && bash scripts/tmp/patch-native.sh || true
+      - name: Compile
+        working-directory: android
+        env: { CMAKE_C_COMPILER_LAUNCHER: ccache, CMAKE_CXX_COMPILER_LAUNCHER: ccache, CCACHE_DIR: /home/runner/.cache/ccache }
+        run: |
+          ./gradlew assembleRelease --build-cache --console=plain -PreactNativeArchitectures=x86_64
+          find . -name 'AndroidManifest.xml' -path '*merged_manifest*release*' | head -3
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/intermediates/merged_manifest*/release/**/AndroidManifest.xml
+            android/app/build/outputs/mapping/release/missing_rules.txt
+          retention-days: 3
