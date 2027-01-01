@@ -29,11 +29,16 @@ adb shell content call --uri content://media --method scan_volume --arg external
 
 adb install -r app.apk
 adb shell locksettings set-pin 1234
-adb logcat -c
-adb shell monkey -p "$id" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
-sleep 6; adb exec-out screencap -p > "out/$mode-00-a-lock.png"
-adb shell input text 1234; adb shell input keyevent 66; sleep 1
+adb logcat -G 16M; adb logcat -c
+adb shell am start -W -n "$id/.MainActivity"
+# The system asks for the PIN in a window of its own. Typed any earlier it would go to whatever is in front.
+front() { adb shell dumpsys window | grep -m1 mCurrentFocus || true; }
+for _ in $(seq 60); do front | grep -qiE 'biometric|credential|confirmlock' && break; sleep 1; done
+front; sleep 2
+adb exec-out screencap -p > "out/$mode-00-a-lock.png"
+adb shell input text 1234; adb shell input keyevent 66; sleep 2
+front; adb exec-out screencap -p > "out/$mode-00-a2-unlocked.png"
 cd out
 ../scripts/tour/walk.sh "$mode" "$id" || { failed=1; adb exec-out screencap -p > "$mode-fail.png"; }
-adb logcat -d | grep -E "ReactNative|AndroidRuntime|FATAL|$id" | tail -300 > "$mode.log" || true
+adb logcat -d | grep -E "ReactNative|AndroidRuntime|FATAL|$id" | head -400 > "$mode.log" || true
 exit ${failed:-0}
