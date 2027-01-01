@@ -102,17 +102,13 @@ export function LockGate({ children }: PropsWithChildren) {
   }, [stage, still, sweep, fade, setActive]);
 
   const shown = useDerivedValue(() => (still ? fade.value : Math.max(0, 1 - sweep.value / LIFTS)));
-  // A spring from 0.96, written out so that it keeps step with the light. Exactly 1 at the end: anything less blurs the pixels.
-  const settle = useAnimatedStyle(() => {
-    const t = 9 * Math.max(0, sweep.value - LIFTS);
-    return { transform: [{ scale: still || stage === 'open' ? 1 : 1 - 0.04 * (1 + t) * Math.exp(-t) }] };
-  });
   // Touches reach the app as soon as most of it can be seen.
   const layer = useAnimatedStyle(() => ({ pointerEvents: sweep.value > 0.5 ? 'none' : 'auto' }));
   const away = app !== 'active';
   return (
     <View style={{ flex: 1, backgroundColor: c.canvas }}>
-      {stage !== 'locked' && <Hold value={setBusy}><Animated.View style={[{ flex: 1 }, settle]}>{children}</Animated.View></Hold>}
+      {/* Never scaled or moved: iOS would measure the space under the clock in the wrong place, and lists would start too high. */}
+      {stage !== 'locked' && <Hold value={setBusy}><View style={{ flex: 1 }}>{children}</View></Hold>}
       {stage !== 'open' && (
         <Animated.View style={[StyleSheet.absoluteFill, layer]}>
           <LockScreen locked={stage === 'locked'} shown={shown} sweep={sweep} onUnlock={() => setStage((s) => (s !== 'locked' ? s : bypass && rehearsal === null ? 'open' : 'unlocked'))} />
