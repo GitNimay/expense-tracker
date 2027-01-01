@@ -2,13 +2,16 @@ import { router, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { DataProvider, useData } from '../ui/data.tsx';
+import '../ui/fonts';
 import { LockGate } from '../ui/lock.tsx';
 import { setupLinkWaiting } from '../ui/setup-link.ts';
 import { useColors, useNavTheme } from '../ui/theme.ts';
 
 export default function RootLayout() {
   return (
+    <GestureHandlerRootView>
     <ThemeProvider value={useNavTheme()}>
       <StatusBar style="auto" />
       <LockGate>
@@ -17,6 +20,7 @@ export default function RootLayout() {
         </DataProvider>
       </LockGate>
     </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
 

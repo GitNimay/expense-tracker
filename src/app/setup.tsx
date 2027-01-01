@@ -4,11 +4,10 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { errorText, useData } from '../ui/data.tsx';
 import { host } from '../ui/format.ts';
-import { Button, Field, Message, Notice, SheetHeader } from '../ui/kit.tsx';
+import { Button, EDGE, Field, Notice, SheetHeader, T, Tile } from '../ui/kit.tsx';
 import { confirm } from '../ui/lock.tsx';
 import { receiveSetupLink, useSetupLink } from '../ui/setup-link.ts';
-import { useColors } from '../ui/theme.ts';
-import { WhereItLives } from '../ui/where.tsx';
+import { ICONS, useColors } from '../ui/theme.ts';
 
 export default function Setup() {
   const c = useColors();
@@ -57,15 +56,21 @@ export default function Setup() {
   return (
     <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, backgroundColor: c.canvas, paddingTop: connection ? 0 : insets.top }}>
       {connection && <SheetHeader title="Connect again" note={`Now using ${host(connection.url)}`} onClose={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 32 }}>
-        {!connection && <Message title="Connect your server">Open your pairing link, or type it in.</Message>}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: insets.bottom + 32 }}>
+        {!connection && (
+          <View style={{ alignItems: 'center', gap: 6, paddingTop: 56, paddingBottom: 12 }}>
+            <View style={{ marginBottom: 12 }}><Tile icon={ICONS.link} size={72} /></View>
+            <T v="title" accessibilityRole="header" style={{ textAlign: 'center' }}>Connect your server</T>
+            <T v="body" color={c.text3} style={{ textAlign: 'center' }}>Open your pairing link, or type it in.</T>
+          </View>
+        )}
         <View style={{ marginTop: 20, marginBottom: 20, gap: 12 }}>
           <Field label="Server" placeholder="name.workers.dev" value={url} onChangeText={setUrl} keyboardType="url" autoCapitalize="none" autoComplete="off" />
           <Field label="Access key" value={token} onChangeText={setToken} secureTextEntry autoCapitalize="none" autoComplete="off" textContentType="none" />
           {problem && <Notice bad title={problem} />}
           <View style={{ marginTop: 8 }}><Button kind="main" title={busy ? 'Testing' : 'Connect'} busy={busy} disabled={!url.trim() || !token.trim()} onPress={submit} /></View>
         </View>
-        <WhereItLives />
+        <T v="small" color={c.text3} style={{ textAlign: 'center' }}>Merchants and account numbers never leave this iPhone.</T>
       </ScrollView>
     </KeyboardAvoidingView>
   );

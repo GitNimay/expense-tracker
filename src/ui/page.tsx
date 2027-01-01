@@ -1,10 +1,15 @@
 import { router, usePathname } from 'expo-router';
 import { useState, type PropsWithChildren } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Flow } from '../analytics.ts';
 import { useData } from './data.tsx';
 import { monthYear } from './format.ts';
-import { Button, IconButton, Message, Notice, PickSheet } from './kit.tsx';
+import { EDGE, Icon, Message, Notice, PickSheet, T } from './kit.tsx';
 import { ICONS, useColors } from './theme.ts';
+
+/** Padding every scrolling screen shares. */
+export const PAGE = { paddingHorizontal: EDGE, paddingBottom: 40 } as const;
 
 /** Scrolling screen with pull to refresh. */
 export function Page({ children }: PropsWithChildren) {
@@ -12,10 +17,29 @@ export function Page({ children }: PropsWithChildren) {
   const c = useColors();
   return (
     <ScrollView
-      contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}
+      contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={PAGE} style={{ backgroundColor: c.canvas }}
       refreshControl={<RefreshControl refreshing={loading && !!snapshot} onRefresh={() => void reload()} tintColor={c.text3} />}>
       {children}
     </ScrollView>
+  );
+}
+
+/** Keeps the clock readable while a section's first screen, which has no bar, scrolls under it. Put it after the scrolling part. */
+export function StatusVeil() {
+  const c = useColors();
+  return <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: useSafeAreaInsets().top, backgroundColor: c.canvas, opacity: 0.92 }} />;
+}
+
+/** Top of a section: a large title that scrolls away, its month under it, and up to two buttons. */
+export function TopBar({ title, children, month }: PropsWithChildren<{ title: string; month?: boolean }>) {
+  return (
+    <View style={{ marginTop: Platform.OS === 'web' ? 20 : 8, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+      <View style={{ flexShrink: 1 }}>
+        <T v="stat" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit>{title}</T>
+        {month && <MonthSwitcher under={title} />}
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{children}</View>
+    </View>
   );
 }
 
@@ -26,8 +50,8 @@ export function DataState() {
   if (snapshot) return <Message title="No statements yet" action={{ title: 'Import a statement', onPress: () => router.push('/import') }}>PDF or CSV from your bank.</Message>;
   if (error && !loading) return <Message title="Could not load" action={{ title: 'Try again', onPress: reload }}>{error}</Message>;
   return (
-    <View accessible accessibilityLabel="Loading" accessibilityState={{ busy: true }} style={{ paddingTop: 12, gap: 12 }}>
-      {[32, 72, 56, 260, 180].map((height, i) => <View key={height} style={{ height, width: i < 2 ? '60%' : '100%', borderRadius: i < 2 ? 6 : 10, backgroundColor: c.cell }} />)}
+    <View accessible accessibilityLabel="Loading" accessibilityState={{ busy: true }} style={{ paddingTop: 120, alignItems: 'center' }}>
+      <ActivityIndicator color={c.text3} />
     </View>
   );
 }
@@ -44,24 +68,25 @@ export function StaleNotice() {
   );
 }
 
-/** Shared by Summary and Analysis, so both always talk about the same month. */
-export function MonthSwitcher() {
-  const { month, months, earlier, later, setMonth } = useData();
+/** The month in view, shared by every section. Opens the list of months. */
+export function MonthSwitcher({ under }: { under: string }) {
+  const c = useColors();
+  const { month, months, setMonth } = useData();
   const [open, setOpen] = useState(false);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 }}>
-      <View style={{ flex: 1, alignItems: 'flex-start' }}>
-        <Button kind="ghost" title={monthYear(month)} icon={ICONS.menu} label={`${monthYear(month)}. Choose a month`} onPress={() => setOpen(true)} />
-      </View>
-      <IconButton icon={ICONS.back} label="Previous month" disabled={!earlier} onPress={() => setMonth(earlier)} />
-      <IconButton icon={ICONS.next} label="Next month" disabled={!later} onPress={() => setMonth(later)} />
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${monthYear(month)}. Choose a month`} onPress={() => setOpen(true)} hitSlop={{ top: 8, bottom: 14, right: 20 }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', opacity: pressed ? 0.45 : 1 })}>
+        <T num color={c.text3}>{monthYear(month).replace(`${under} `, '')}</T>
+        <Icon name={ICONS.menu} size={10} color={c.text3} />
+      </Pressable>
       {open && <PickSheet title="Month" options={months.map((m) => ({ value: m, label: monthYear(m) }))} selected={month} onPick={setMonth} onClose={() => setOpen(false)} />}
-    </View>
+    </>
   );
 }
 
-/** Opens matching transactions inside the tab the user is already in. */
+/** Opens matching transactions inside the section the user is already in. */
 export function useOpenTransactions() {
-  const base = usePathname().startsWith('/analysis') ? '/analysis/transactions' : '/transactions';
-  return (params: { month?: string; category?: string; merchant?: string }) => router.push({ pathname: base, params });
+  const path = usePathname();
+  const base = path.startsWith('/spending') ? '/spending/transactions' : path.startsWith('/invest') ? '/invest/transactions' : '/transactions';
+  return (params: { month?: string; category?: string; merchant?: string; flow?: Flow }) => router.push({ pathname: base, params });
 }

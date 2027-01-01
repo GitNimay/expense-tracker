@@ -1,26 +1,29 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { View } from 'react-native';
-import { formatINR } from '../../../analytics.ts';
+import { flowOf, formatINR, totals, type Flow } from '../../../analytics.ts';
 import { useData } from '../../../ui/data.tsx';
 import { monthYear, plural } from '../../../ui/format.ts';
-import { Message, T } from '../../../ui/kit.tsx';
+import { Message, Money, Stats, T } from '../../../ui/kit.tsx';
 import { DataState, Page } from '../../../ui/page.tsx';
-import { useColors } from '../../../ui/theme.ts';
+import { ICONS, useColors, useTints } from '../../../ui/theme.ts';
 import { TxnList } from '../../../ui/txns.tsx';
 
-/** The transactions behind one figure: a category or a merchant in one month. */
+const FLOWS: Record<Flow, string> = { in: 'Received', spent: 'Spent', invested: 'Invested', moved: 'Moved' };
+
+/** The transactions behind one figure: a category, a merchant or a kind of money, in one month or in all of them. */
 export default function Transactions() {
   const c = useColors();
+  const tint = useTints();
   const { snapshot, merchants } = useData();
-  const { month = '', category, merchant } = useLocalSearchParams<{ month?: string; category?: string; merchant?: string }>();
+  const { month = '', category, merchant, flow } = useLocalSearchParams<{ month?: string; category?: string; merchant?: string; flow?: Flow }>();
   const txns = useMemo(
-    () => (snapshot?.txns ?? []).filter((t) => t.date.startsWith(month) && (!category || t.category === category) && (!merchant || merchants[t.id] === merchant)),
-    [snapshot, merchants, month, category, merchant],
+    () => (snapshot?.txns ?? []).filter((t) => t.date.startsWith(month) && (!category || t.category === category) && (!merchant || merchants[t.id] === merchant) && (!flow || flowOf(t) === flow)),
+    [snapshot, merchants, month, category, merchant, flow],
   );
-  const total = (direction: string) => txns.reduce((n, t) => n + (t.direction === direction ? t.amountPaise : 0), 0);
-  const [out, back] = [total('debit'), total('credit')];
-  const title = category ?? merchant ?? 'Transactions';
+  const sum = totals(txns);
+  const title = merchant ?? category ?? (flow ? FLOWS[flow] : 'Transactions');
+  const facts = [plural(txns.length, 'transaction'), month && monthYear(month)].filter(Boolean).join(', ');
   if (!snapshot) return <><Stack.Screen options={{ title }} /><Page><DataState /></Page></>;
   return (
     <>
@@ -28,10 +31,19 @@ export default function Transactions() {
       <TxnList
         txns={txns}
         header={txns.length ? (
-          <View style={{ paddingTop: 12, paddingBottom: 8, gap: 4 }}>
-            <T v="stat" adjustsFontSizeToFit numberOfLines={1}>{formatINR(out - back)}</T>
-            <T num color={c.text3}>{back > 0 && out > 0 ? `After ${formatINR(back)} refunded` : plural(txns.length, 'transaction')}</T>
-          </View>
+          <>
+            <View style={{ alignItems: 'center', paddingTop: 20, paddingBottom: 8, gap: 2 }} accessible accessibilityLabel={`${formatINR(sum.in)} in, ${formatINR(sum.out)} out`}>
+              <T v="small" num color={c.text3}>{facts}</T>
+              <Money v="hero" paise={sum.out || sum.in} plus={!sum.out} color={sum.out ? undefined : c.in} />
+            </View>
+            {sum.in > 0 && sum.out > 0 && (
+              <Stats items={[
+                { label: 'Out', icon: ICONS.out, say: `Out, ${formatINR(sum.out)}`, value: <Money v="heading" paise={sum.out} whole /> },
+                { label: 'In', icon: ICONS.in, color: tint('Income'), say: `In, ${formatINR(sum.in)}`, value: <Money v="heading" paise={sum.in} whole plus color={c.in} /> },
+                { label: sum.out >= sum.in ? 'Net out' : 'Net in', icon: ICONS.moved, say: `Net, ${formatINR(Math.abs(sum.out - sum.in))}`, value: <Money v="heading" paise={Math.abs(sum.out - sum.in)} whole /> },
+              ]} />
+            )}
+          </>
         ) : undefined}
         empty={<Message title="None">{month ? `${title}, ${monthYear(month)}` : title}</Message>}
       />

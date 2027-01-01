@@ -6,10 +6,10 @@ import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, View } from '
 import { local } from '../../../local.ts';
 import { accountName, bankName, errorText, useData } from '../../../ui/data.tsx';
 import { host, localDate, plural } from '../../../ui/format.ts';
-import { Button, Card, Field, Notice, Row, SheetHeader, Stats } from '../../../ui/kit.tsx';
+import { Button, Card, EDGE, Field, Notice, Row, SheetHeader, Stats, Tile } from '../../../ui/kit.tsx';
 import { confirm } from '../../../ui/lock.tsx';
 import { Page } from '../../../ui/page.tsx';
-import { useColors } from '../../../ui/theme.ts';
+import { ICONS, useColors } from '../../../ui/theme.ts';
 import { WhereItLives } from '../../../ui/where.tsx';
 
 export default function Settings() {
@@ -48,15 +48,16 @@ export default function Settings() {
       <Page>
         {problem && <Notice bad title={problem} />}
         <Card title="Accounts">
-          {snapshot?.accounts.map((a, i) => <Row key={a.id} first={i === 0} title={accountName(a, { names, last4 })} facts={[names[a.id] && bankName(a), counts(a.id)]} opens hint="Changes the name" onPress={() => askName(a.id)} />)}
+          {snapshot?.accounts.map((a, i) => <Row key={a.id} first={i === 0} tile={<Tile icon={ICONS.bank} />} title={accountName(a, { names, last4 })} facts={[names[a.id] && bankName(a), counts(a.id)]} opens hint="Changes the name" onPress={() => askName(a.id)} />)}
           {!snapshot?.accounts.length && <Row first title={snapshot ? 'None' : loading ? 'Loading' : 'Could not load'} facts={[snapshot ? 'Added with your first import' : loading ? undefined : error ?? undefined]} />}
         </Card>
-        <WhereItLives />
         <Card title="Data">
-          <Row first title="Connect again" facts={[connection ? host(connection.url) : undefined]} opens onPress={() => router.push('/setup')} />
-          <Row title={exporting ? 'Exporting' : 'Export'} facts={['JSON, not encrypted']} opens onPress={snapshot && !exporting ? share : undefined} />
+          <Row first tile={<Tile icon={ICONS.file} />} title="Imports" value={snapshot ? String(snapshot.imports.length) : undefined} opens onPress={() => router.push('/imports')} />
+          <Row tile={<Tile icon={ICONS.link} />} title="Connect again" facts={[connection ? host(connection.url) : undefined]} opens onPress={() => router.push('/setup')} />
+          <Row tile={<Tile icon={ICONS.export} />} title={exporting ? 'Exporting' : 'Export'} facts={['JSON, not encrypted']} opens onPress={snapshot && !exporting ? share : undefined} />
         </Card>
-        <View style={{ marginTop: 20, alignItems: 'flex-start' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
+        <WhereItLives />
+        <View style={{ marginTop: 32, alignItems: 'flex-start' }}><Button kind="danger" title="Erase everything" onPress={() => setErasing(true)} /></View>
         {erasing && <Erase onClose={() => setErasing(false)} />}
       </Page>
     </>
@@ -86,7 +87,7 @@ function Erase({ onClose }: { onClose: () => void }) {
     <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal={!busy}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
         <SheetHeader title="Erase everything" note="Server and this iPhone. Cloudflare keeps a recovery copy for 7 days." onClose={onClose} />
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           {snapshot && <Stats items={[{ value: String(snapshot.txns.length), label: 'Transactions' }, { value: String(snapshot.accounts.length), label: 'Accounts' }]} />}
           <View style={{ marginTop: 20, marginBottom: 12 }}>
             <Field label={`Type ${WORD} to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="characters" />

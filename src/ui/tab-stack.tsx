@@ -1,18 +1,12 @@
-import { router, Stack } from 'expo-router';
-import { Pressable } from 'react-native';
-import { Icon } from './kit.tsx';
-import { ICONS, useColors } from './theme.ts';
+import { Stack } from 'expo-router';
+import { FONT, useColors } from './theme.ts';
 
-/** The navigation stack used by every tab, with a small inline title. */
+/** The navigation stack used by every section. The first screen brings its own top line; the rest use the iPhone's bar and back swipe. */
 export default function TabStack() {
   const c = useColors();
-  return <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal', headerShadowVisible: false, headerTitleAlign: 'center', headerTintColor: c.ink, headerTitleStyle: { fontSize: 16, fontWeight: '400' } }} />;
+  return (
+    <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal', headerShadowVisible: false, headerTitleAlign: 'center', headerTintColor: c.ink, headerStyle: { backgroundColor: c.canvas }, headerTitleStyle: { fontFamily: FONT.medium, fontSize: 16, fontWeight: '500' } }}>
+      <Stack.Screen name="index" options={{ headerShown: false }} />
+    </Stack>
+  );
 }
-
-export const importButton = () => (
-  <Pressable
-    accessibilityRole="button" accessibilityLabel="Import a statement" onPress={() => router.push('/import')}
-    style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
-    <Icon name={ICONS.add} />
-  </Pressable>
-);

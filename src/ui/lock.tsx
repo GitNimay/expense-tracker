@@ -1,9 +1,9 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { Alert, AppState, Platform, StyleSheet, View } from 'react-native';
+import { Alert, AppState, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { FullWindowOverlay } from 'react-native-screens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Icon, Message } from './kit.tsx';
+import { Button, EDGE, T, Tile } from './kit.tsx';
 import { ICONS, useColors } from './theme.ts';
 
 const RELOCK_MS = 60_000;
@@ -61,7 +61,7 @@ function Cover() {
   const c = useColors();
   const view = (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: c.canvas, alignItems: 'center', justifyContent: 'center' }]}>
-      <Icon name={ICONS.lock} color={c.text3} />
+      <Tile icon={ICONS.lock} size={72} />
     </View>
   );
   return Platform.OS === 'ios' ? <FullWindowOverlay>{view}</FullWindowOverlay> : view;
@@ -97,14 +97,28 @@ function LockScreen({ onUnlock }: { onUnlock: () => void }) {
     return () => sub.remove();
   }, []);
 
-  // Sits low, within reach of the thumb that is about to press the button.
+  const words = {
+    asking: null,
+    idle: { title: 'Locked', text: null, button: 'Unlock' },
+    failed: { title: 'Locked', text: 'That did not work. Try again.', button: 'Unlock' },
+    'no-passcode': { title: 'This iPhone has no passcode', text: 'Turn one on in Settings to open your expenses.', button: 'Check again' },
+  }[state];
+  // The lock stays where the cover had it; the button is within reach of the thumb. Equal space above and below keeps it there.
   return (
-    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: c.canvas, paddingHorizontal: 16, paddingTop: insets.top, paddingBottom: insets.bottom + 16 }}>
-      {state === 'asking' ? null : state === 'no-passcode' ? (
-        <Message title="This iPhone has no passcode" action={{ title: 'Check again', onPress: unlock }}>Turn one on in Settings to open your expenses.</Message>
-      ) : (
-        <Message title="Locked" action={{ title: 'Unlock', onPress: unlock }}>{state === 'failed' ? 'That did not work. Try again.' : 'Use Face ID or your passcode.'}</Message>
-      )}
-    </View>
+    <ScrollView style={{ backgroundColor: c.canvas }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: EDGE, paddingTop: insets.top, paddingBottom: insets.bottom + 12 }}>
+      <View style={{ flex: 1 }} />
+      <View style={{ alignItems: 'center' }}><Tile icon={ICONS.lock} size={72} /></View>
+      <View style={{ flex: 1, justifyContent: 'space-between', gap: 32, paddingTop: 18 }} accessibilityLiveRegion="polite">
+        {words && (
+          <>
+            <View style={{ alignItems: 'center', gap: 6 }}>
+              <T v="title" accessibilityRole="header" style={{ textAlign: 'center' }}>{words.title}</T>
+              {words.text && <T v="body" color={c.text3} style={{ textAlign: 'center' }}>{words.text}</T>}
+            </View>
+            <Button kind="main" title={words.button} onPress={unlock} />
+          </>
+        )}
+      </View>
+    </ScrollView>
   );
 }

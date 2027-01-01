@@ -2,18 +2,21 @@ import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import Animated, { FadeIn, useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { formatINR } from '../analytics.ts';
 import { api } from '../api.ts';
 import { ImportRequest, txnId, type Account, type Category, type ImportResult } from '../contract.ts';
 import { local } from '../local.ts';
 import { discardStatement, readStatement } from '../statement/index.ts';
-import type { MerchantRules, ParsedStatement, ParsedTxn } from '../statement/types.ts';
+import type { MerchantRules, ParsedStatement, ParsedTxn, StatementCheck } from '../statement/types.ts';
+import { Aura } from '../ui/aura.tsx';
 import { accountName, bankName, errorText, isGeneric, useData } from '../ui/data.tsx';
-import { dayLong, plural } from '../ui/format.ts';
-import { Button, Card, Field, Icon, ListItem, ListTop, Message, Notice, Row, SheetHeader, Stats, T } from '../ui/kit.tsx';
+import { day, dayLong, plural } from '../ui/format.ts';
+import { Button, Card, EDGE, Field, Icon, IconButton, ListItem, ListTop, Money, Notice, Rolling, Row, SheetHeader, Stats, T, Tile } from '../ui/kit.tsx';
 import { confirm } from '../ui/lock.tsx';
 import { ICONS, useColors } from '../ui/theme.ts';
 import { CategorySheet, TxnRow } from '../ui/txns.tsx';
@@ -25,9 +28,25 @@ type Step =
   | { at: 'password'; wrong: boolean }
   | { at: 'review' }
   | { at: 'account' }
-  | { at: 'done'; result: ImportResult; account: string };
+  | { at: 'done'; result: ImportResult; account: string; added: { in: number; out: number } | null };
 
 const NEW = 'new';
+/** Reading stays on screen this long even when it is instant, so the light has time to rise. */
+const READING_MS = 1000;
+const sumOf = (txns: Pick<ParsedTxn, 'direction' | 'amountPaise'>[]) => {
+  const of = (d: string) => txns.reduce((n, t) => n + (t.direction === d ? t.amountPaise : 0), 0);
+  return { in: of('credit'), out: of('debit') };
+};
+/** What is off, in plain words. */
+const issueText = ({ kind, date, amountPaise }: StatementCheck['issues'][number]) => {
+  const amount = amountPaise ? formatINR(amountPaise) : null;
+  if (kind === 'no-balance') return 'This file prints no balance, so it cannot be checked';
+  if (kind === 'totals') return amount ? `The bank's own totals differ by ${amount}` : 'The bank counts a different number of transactions';
+  if (kind === 'unread') return `One row ${date ? `near ${day(date)}` : 'at the end'} could not be read${amount ? `, ${amount}` : ''}`;
+  return `${amount ?? 'Something'} is missing ${date ? `around ${day(date)}` : 'at the end'}`;
+};
+/** Nothing is wrong, there is only nothing to compare with. */
+const uncheckable = ({ issues }: StatementCheck) => issues.length > 0 && issues.every((i) => i.kind === 'no-balance');
 /** Opened by a link, there is nothing to go back to. */
 const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -75,7 +94,10 @@ export default function Import() {
     const f = file.current;
     if (!f) return;
     setStep({ at: 'reading' });
-    const result = await readStatement(f, password, local.rules()).catch(() => null);
+    const [result] = await Promise.all([
+      readStatement(f, password, local.rules()).catch(() => null),
+      new Promise((done) => setTimeout(done, READING_MS)),
+    ]);
     if (!open.current) return;
     if (result?.status === 'needs_password' || result?.status === 'wrong_password') {
       return setStep({ at: 'password', wrong: result.status === 'wrong_password' });
@@ -91,6 +113,8 @@ export default function Import() {
 
   // Recognised by bank and last four digits, which only this phone knows.
   const known = statement?.last4 ? snapshot?.accounts.find((a) => a.bank === statement.bank && last4[a.id] === statement.last4) : undefined;
+
+  const candidates = (snapshot?.accounts ?? []).filter((a) => a.bank === statement?.bank && (!statement.last4 || !last4[a.id]));
 
   const save = async (account: Account, name?: string) => {
     if (!statement) return;
@@ -113,7 +137,10 @@ export default function Import() {
       if (name) local.setName(account.id, name);
       if (statement.last4) local.setLast4(account.id, statement.last4);
       if (open.current) {
-        setStep({ at: 'done', result, account: accountName(account, { names: local.names(), last4: local.last4() }) });
+        // The server only counts what was new. Say the amounts when this phone agrees on which ones those are.
+        const had = new Set(snapshot?.txns.map((t) => t.id));
+        const added = statement.txns.filter((t) => !had.has(txnId(account.id, t)));
+        setStep({ at: 'done', result, added: added.length === result.inserted ? sumOf(added) : null, account: accountName(account, { names: local.names(), last4: local.last4() }) });
         setStatement(null);
         if (Platform.OS === 'ios') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
@@ -127,7 +154,10 @@ export default function Import() {
   const next = () => (known ? void save(known) : setStep({ at: 'account' }));
   const submit = () => {
     if (statement?.reconciled) return next();
-    confirm('Totals do not match', 'Some transactions may be missing or wrong.', 'Save anyway', next);
+    const { differencePaise, issues } = statement!.check;
+    if (uncheckable(statement!.check)) return confirm('Totals could not be checked', `${issueText(issues[0])}.`, 'Save anyway', next, false);
+    const off = differencePaise ? `Off by ${formatINR(Math.abs(differencePaise))}. ` : issues[0] ? `${issueText(issues[0])}. ` : '';
+    confirm('Totals do not match', `${off}Some transactions may be missing or wrong.`, 'Save anyway', next);
   };
 
   const recategorise = (target: ParsedTxn, category: Category) => {
@@ -159,17 +189,20 @@ export default function Import() {
     switch (step.at) {
       case 'start':
         return (
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 16 }}>
-            {step.problem && <Notice bad title="Not imported">{step.problem}</Notice>}
-            <Message title="Choose a statement" action={{ title: 'Choose file', onPress: pick }}>PDF or CSV. It is read on this iPhone and never uploaded.</Message>
-          </ScrollView>
+          <Scene
+            top={step.problem && <Notice bad title="Not imported">{step.problem}</Notice>} picture={<Tile icon={ICONS.file} size={72} />}
+            title="Choose a statement" foot={<Button kind="main" title="Choose file" onPress={pick} />}>
+            <T v="body" color={c.text3} style={{ textAlign: 'center' }}>PDF or CSV. Read on this iPhone, never uploaded.</T>
+          </Scene>
         );
       case 'reading':
         return (
-          <View accessible accessibilityLiveRegion="polite" accessibilityLabel="Reading the statement" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 24 }}>
-            <ActivityIndicator size="small" color={c.ink} />
-            <T color={c.text3}>Reading</T>
-          </View>
+          <Scene>
+            <Animated.View entering={FadeIn.duration(400)} accessible accessibilityLiveRegion="polite" accessibilityLabel="Reading your statement" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <ActivityIndicator size="small" color={c.ink} />
+              <T>Reading your statement</T>
+            </Animated.View>
+          </Scene>
         );
       case 'password':
         return <Password wrong={step.wrong} onSubmit={read} />;
@@ -177,36 +210,47 @@ export default function Import() {
         return (
           <ChooseAccount
             statement={statement!} saving={saving} problem={problem} onSave={save}
-            accounts={(snapshot?.accounts ?? []).filter((a) => a.bank === statement!.bank && (!statement!.last4 || !last4[a.id]))}
+            accounts={candidates}
           />
         );
       case 'done': {
-        const { inserted, duplicates, importId } = step.result;
+        const { result: { inserted, duplicates, importId }, added, account } = step;
         return (
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 16 }}>
-            {problem && <Notice bad title="Import not undone">{problem}</Notice>}
-            <Message
-              title={inserted ? `${plural(inserted, 'transaction')} added` : 'Nothing new'}
-              more={<>
+          <Scene
+            top={problem && <Notice bad title="Import not undone">{problem}</Notice>}
+            picture={<Tick />}
+            title={inserted ? `${plural(inserted, 'transaction')} added` : 'Nothing new'}
+            foot={<>
+              <Button kind="main" title="Done" onPress={leave} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 14 }}>
                 <Button title="Import another" onPress={() => setStep({ at: 'start' })} />
                 {!!importId && <Button title="Undo" label="Undo this import" busy={saving} onPress={() => undo(importId)} />}
-              </>}>
-              {step.account + (duplicates ? `. ${duplicates.toLocaleString('en-IN')} already there.` : '')}
-            </Message>
-          </ScrollView>
+              </View>
+            </>}>
+            {inserted > 0 && added && (
+              <View style={{ alignItems: 'center', paddingVertical: 10 }}>
+                {added.in > 0 && <RollIn paise={added.in} word="in" color={c.in} />}
+                {added.out > 0 && <RollIn paise={added.out} word="out" />}
+              </View>
+            )}
+            <T v="small" num color={c.text3} style={{ textAlign: 'center' }}>{account + (duplicates ? `. ${duplicates.toLocaleString('en-IN')} already there.` : '')}</T>
+          </Scene>
         );
       }
       case 'review': {
         const st = statement!;
-        const sum = (d: string) => st.txns.reduce((n, t) => n + (t.direction === d ? t.amountPaise : 0), 0);
+        const sum = sumOf(st.txns);
         return (
-          <>
+          <Animated.View entering={FadeIn.delay(250).duration(500)} style={{ flex: 1 }}>
             <FlatList
-              data={st.txns} keyExtractor={(t) => txnId('', t)} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }} initialNumToRender={16}
+              data={st.txns} keyExtractor={(t) => txnId('', t)} contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 24 }} initialNumToRender={16}
               ListHeaderComponent={
                 <>
-                  <Stats items={[{ value: formatINR(sum('debit')), label: 'Out' }, { value: `+${formatINR(sum('credit'))}`, label: 'In' }]} />
-                  {!st.reconciled && <Notice title="Totals do not match">Check for missing or wrong transactions before saving.</Notice>}
+                  <Stats items={[
+                    { label: 'In', say: `In, ${formatINR(sum.in)}`, value: <Money v="heading" paise={sum.in} plus={sum.in > 0} color={sum.in ? c.in : undefined} /> },
+                    { label: 'Out', say: `Out, ${formatINR(sum.out)}`, value: <Money v="heading" paise={sum.out} /> },
+                  ]} />
+                  <Check statement={st} />
                   {problem && <Notice bad title="Not saved">{problem}</Notice>}
                   <ListTop title={plural(st.txns.length, 'transaction')} note="Tap to change category" />
                 </>
@@ -217,23 +261,96 @@ export default function Import() {
                 </ListItem>
               )}
             />
-            <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: insets.bottom + 12, backgroundColor: c.canvas, borderTopWidth: 1, borderTopColor: c.rule }}>
+            <View style={{ paddingHorizontal: EDGE, paddingTop: 12, paddingBottom: insets.bottom + 12, backgroundColor: c.canvas }}>
               <Button kind="main" title={known ? `Save ${plural(st.txns.length, 'transaction')}` : 'Continue'} busy={saving} onPress={submit} />
             </View>
             {editing && <CategorySheet here merchant={editing.merchant} selected={editing.category} onPick={(to) => recategorise(editing, to)} onClose={() => setEditing(null)} />}
-          </>
+          </Animated.View>
         );
       }
     }
   };
 
-  const title = { start: 'Import', reading: 'Import', password: 'Locked PDF', review: known ? accountName(known, { names, last4 }) : `${statement?.bank === 'Other' ? 'New account' : statement?.bank}${statement?.last4 ? ` •••• ${statement.last4}` : ''}`, account: 'Account', done: 'Import' }[step.at];
+  const title = { start: '', reading: '', password: 'Locked PDF', review: known ? accountName(known, { names, last4 }) : `${statement?.bank === 'Other' ? 'New account' : statement?.bank}${statement?.last4 ? `\u00a0••••\u00a0${statement.last4}` : ''}`, account: candidates.length ? 'Which account?' : 'New account', done: '' }[step.at];
   const note = { start: undefined, reading: undefined, password: 'The password is used once, never saved.', review: statement ? `${dayLong(statement.periodStart)} to ${dayLong(statement.periodEnd)}` : undefined, account: statement?.last4 ? `Ends in ${statement.last4}. Remembered on this iPhone.` : 'No account number found in this statement.', done: undefined }[step.at];
   return (
     <KeyboardAvoidingView behavior="padding" enabled={Platform.OS === 'ios'} style={{ flex: 1, backgroundColor: c.canvas }}>
-      <SheetHeader title={title} note={note} onClose={close} close={step.at === 'done' ? 'Done' : 'Cancel'} />
+      <Aura phase={step.at === 'reading' ? 'rise' : statement ? 'leave' : 'off'} />
+      {step.at === 'start' || step.at === 'reading' ? <View style={{ alignItems: 'flex-end', paddingHorizontal: EDGE, paddingTop: 20 }}><IconButton icon={ICONS.close} label="Cancel" onPress={close} size={36} /></View>
+        : step.at !== 'done' && <SheetHeader title={title} note={note} onClose={close} />}
       {body()}
     </KeyboardAvoidingView>
+  );
+}
+
+/** One thing in the middle of an empty screen, and what to do about it within reach of the thumb. */
+function Scene({ top, picture, title, children, foot }: PropsWithChildren<{ top?: ReactNode; picture?: ReactNode; title?: string; foot?: ReactNode }>) {
+  const insets = useSafeAreaInsets();
+  return (
+    <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: EDGE, paddingBottom: insets.bottom + 12 }}>
+      {top}
+      <Animated.View entering={FadeIn.duration(300)} style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 32 }}>
+        {picture && <View style={{ marginBottom: 12 }}>{picture}</View>}
+        {title && <T v="title" accessibilityRole="header" style={{ textAlign: 'center' }}>{title}</T>}
+        {children}
+      </Animated.View>
+      {foot}
+    </ScrollView>
+  );
+}
+
+/** Whether the rows add up to what the bank printed. A file with nothing to compare is not blamed for it. */
+function Check({ statement: { reconciled, check } }: { statement: ParsedStatement }) {
+  const c = useColors();
+  const more = check.issues.length - 3;
+  const color = reconciled ? c.in : uncheckable(check) ? c.text3 : c.warn;
+  const lines = reconciled ? ["Matches your bank's balance"] : check.issues.length ? check.issues.slice(0, 3).map(issueText) : ['Totals do not match'];
+  return (
+    <View accessible accessibilityLabel={[...lines, more > 0 && `and ${more} more`].filter(Boolean).join('. ')} style={{ flexDirection: 'row', gap: 7, marginTop: 14 }}>
+      {!uncheckable(check) && <View style={{ paddingTop: 2 }}><Icon name={reconciled ? ICONS.check : ICONS.warn} size={13} color={color} /></View>}
+      <View style={{ flex: 1, gap: 2 }}>
+        {lines.map((line, i) => <T key={i} v="small" num color={color}>{line}</T>)}
+        {more > 0 && <T v="small" color={c.text3}>{`and ${more} more`}</T>}
+      </View>
+    </View>
+  );
+}
+
+const STROKE = 40; // longer than the tick
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+/** The disc springs up, then the tick is drawn on it. */
+function Tick() {
+  const c = useColors();
+  const disc = useSharedValue(0.4);
+  const drawn = useSharedValue(0);
+  useEffect(() => {
+    disc.value = withSpring(1, { duration: 600, dampingRatio: 0.55 });
+    drawn.value = withDelay(180, withSpring(1, { duration: 520, dampingRatio: 1 }));
+  }, [disc, drawn]);
+  const grow = useAnimatedStyle(() => ({ transform: [{ scale: disc.value }], opacity: Math.min(1, (disc.value - 0.4) * 4) }));
+  const draw = useAnimatedProps(() => ({ strokeDashoffset: STROKE * (1 - drawn.value) }));
+  return (
+    <Animated.View style={[{ width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: c.ink }, grow]}>
+      <Svg width={36} height={36} viewBox="0 0 36 36">
+        <AnimatedPath d="M8 19.5l7 7L28.5 11" fill="none" stroke={c.onInk} strokeWidth={3.6} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={STROKE} animatedProps={draw} />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/** An amount that arrives: every digit but the first turns from nought to where it belongs. */
+function RollIn({ paise, word, color }: { paise: number; word: string; color?: string }) {
+  const still = useReducedMotion();
+  const [shown, setShown] = useState(still ? paise : 10 ** (String(Math.trunc(paise / 100)).length + 1));
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(paise), 80);
+    return () => clearTimeout(timer);
+  }, [paise]);
+  return (
+    <View accessible accessibilityLabel={`${formatINR(paise)} ${word}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Rolling paise={shown} color={color} size={34} />
+      <T color={color}>{word}</T>
+    </View>
   );
 }
 
@@ -247,7 +364,7 @@ function Password({ wrong, onSubmit }: { wrong: boolean; onSubmit: (password: st
     onSubmit(once);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, gap: 20 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingTop: 12, gap: 20 }}>
       <Field
         label="Statement password" error={wrong && !password ? 'Wrong password. Try again.' : null} value={password} onChangeText={setPassword} secureTextEntry autoFocus
         autoCapitalize="none" autoComplete="off" textContentType="none" returnKeyType="go" onSubmitEditing={submit}
@@ -270,11 +387,11 @@ function ChooseAccount({ statement, accounts, saving, problem, onSave }: {
     onSave(accounts.find((a) => a.id === choice) ?? { id, bank }, unnamed ? name.trim() : undefined);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
       {accounts.length > 0 && (
-        <Card title="Which account?">
+        <Card>
           {[...accounts.map((a) => ({ value: a.id, label: names[a.id] ?? bankName(a), fact: plural(snapshot!.txns.filter((t) => t.accountId === a.id).length, 'transaction') })), { value: NEW, label: 'New account', fact: undefined }].map((o, i) => (
-            <Row key={o.value} first={i === 0} title={o.label} facts={[o.fact]} on={choice === o.value} end={choice === o.value && <Icon name={ICONS.check} size={14} />} onPress={() => setChoice(o.value)} />
+            <Row key={o.value} first={i === 0} tile={<Tile icon={o.value === NEW ? ICONS.add : ICONS.bank} />} title={o.label} facts={[o.fact]} on={choice === o.value} end={choice === o.value && <Icon name={ICONS.check} size={14} />} onPress={() => setChoice(o.value)} />
           ))}
         </Card>
       )}

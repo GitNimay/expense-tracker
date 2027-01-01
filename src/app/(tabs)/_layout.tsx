@@ -1,25 +1,26 @@
 import { NativeTabs } from 'expo-router/native-tabs';
-import { useColors } from '../../ui/theme.ts';
+import { FONT, useColors } from '../../ui/theme.ts';
 
+/** The iPhone's own tab bar: Liquid Glass on iOS 26, and it shrinks out of the way while you scroll. */
 export default function TabLayout() {
   const c = useColors();
   return (
-    <NativeTabs tintColor={c.ink}>
+    <NativeTabs tintColor={c.ink} labelStyle={{ fontFamily: FONT.medium, fontSize: 10 }} minimizeBehavior="onScrollDown">
       <NativeTabs.Trigger name="(summary)">
-        <NativeTabs.Trigger.Label>Summary</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="indianrupeesign.circle" md="currency_rupee" />
+        <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="circle.hexagongrid.fill" md="home" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="spending">
+        <NativeTabs.Trigger.Label>Spending</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="chart.bar.fill" md="bar_chart" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="invest">
+        <NativeTabs.Trigger.Label>Invest</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="chart.line.uptrend.xyaxis" md="trending_up" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="history">
-        <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Activity</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="list.bullet" md="list" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="analysis">
-        <NativeTabs.Trigger.Label>Analysis</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="chart.bar.xaxis" md="bar_chart" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="settings">
-        <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="gearshape" md="settings" />
       </NativeTabs.Trigger>
     </NativeTabs>
   );

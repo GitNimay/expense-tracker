@@ -119,4 +119,4 @@ export const useData = () => useContext(Store)!;
 export const bankName = (a: Account) => (a.bank === 'Other' ? 'Other bank' : a.bank);
 /** Salary account •••• 1234. Names and digits live on this phone only, so the bank stands in when they are missing. */
 export const accountName = (a: Account | undefined, { names, last4 }: { names: Record<string, string>; last4: Record<string, string> }) =>
-  a ? (names[a.id] ?? bankName(a)) + (last4[a.id] ? ` •••• ${last4[a.id]}` : '') : 'Unknown account';
+  a ? (names[a.id] ?? bankName(a)) + (last4[a.id] ? `\u00a0••••\u00a0${last4[a.id]}` : '') : 'Unknown account';
