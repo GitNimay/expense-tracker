@@ -1,4 +1,5 @@
-// npm run pair -- https://expense-tracker.<you>.workers.dev   connects a phone (and disconnects any earlier one)
+// npm run pair -- <production's address>                      a new access key, and DISCONNECTS the phone that is in use
+//                                                             (for the app from before accounts; the others sign in)
 // npm run pair -- --local                                     token for `npm run worker:dev`
 // The token is only ever shown here. Cloudflare and .dev.vars get its SHA-256 hash.
 /// <reference types="node" />
@@ -17,7 +18,10 @@ const fail = (message: string) => {
 const arg = process.argv[2] ?? '';
 const local = arg === '--local';
 const url = local ? 'http://localhost:8787' : URL.canParse(arg) ? new URL(arg).origin : '';
-if (!local && !url.startsWith('https://')) fail('Usage: npm run pair -- https://your-worker.workers.dev   (or --local)');
+// The key is always written to production, so no other address may pass for it.
+const { production } = JSON.parse(readFileSync(path('../environments.json'), 'utf8')) as { production: { url: string } };
+if (!local && url !== production.url) fail(`Usage: npm run pair -- ${production.url}   (or --local)
+This makes a new access key for production, the only server that has one, and disconnects the phone that uses the present key.`);
 
 const token = randomBytes(32).toString('base64url');
 const hash = createHash('sha256').update(token).digest('hex');
@@ -28,10 +32,11 @@ if (local) {
   const kept = current.split(/\r?\n/).filter((line) => line && !line.startsWith('TOKEN_HASH='));
   writeFileSync(file, [...kept, `TOKEN_HASH=${hash}`, ''].join('\n'));
 } else {
+  console.log('This disconnects the phone that uses the present access key: it must be paired again with the new one.\n');
   // Runs wrangler's own file with node: no shell, no .cmd shim, and the hash goes in through stdin.
   const { status } = spawnSync(
     process.execPath,
-    [path('../node_modules/wrangler/bin/wrangler.js'), 'secret', 'put', 'TOKEN_HASH', '-c', path('../worker/wrangler.jsonc')],
+    [path('../node_modules/wrangler/bin/wrangler.js'), 'secret', 'put', 'TOKEN_HASH', '-c', path('../worker/wrangler.jsonc'), '-e', ''],
     { input: hash, stdio: ['pipe', 'inherit', 'inherit'] },
   );
   if (status !== 0) fail('\nThe key was not saved, so nothing changed. Run `npx wrangler login`, deploy the Worker, then try again.');

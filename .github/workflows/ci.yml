@@ -105,13 +105,14 @@ jobs:
           adb logcat -c
           adb shell monkey -p "$id" -c android.intent.category.LAUNCHER 1 > /dev/null
           sleep 5
-          pid=$(adb shell pidof "$id")
+          before=$(adb shell pidof "$id" || true)
           sleep 15
+          after=$(adb shell pidof "$id" || true)
           adb exec-out screencap -p > launch.png
           adb logcat -d > logcat.log
           adb logcat -b crash -d | tee crash.log
-          [ "$(adb shell pidof "$id")" = "$pid" ] || { echo '::error::The app stopped or started again'; exit 1; }
-          if grep -qF "$id" crash.log; then echo '::error::The app crashed'; exit 1; fi
+          if grep -qF "$id" crash.log; then echo '::error::The app crashed. The log above says where'; exit 1; fi
+          [ -n "$before" ] && [ "$before" = "$after" ] || { echo '::error::The app stopped or started again. See logcat.log in the artifact android-launch'; exit 1; }
           adb shell dumpsys activity activities | grep -F topResumedActivity | grep -F "$id/"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

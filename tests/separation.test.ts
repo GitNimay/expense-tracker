@@ -155,8 +155,8 @@ test('neither a claim nor the old access key reaches anybody else', async () => 
     assert.equal((await ask('PATCH', '/transactions', { token: OLD_KEY, body: { id: txnId(accountId, txn(2)), category: 'Gifts' } }))[0], 404);
     assert.equal((await ask('POST', '/auth/claim', { token: b.token, body: { accessKey: OLD_KEY } }))[0], 204);
     assert.equal((await ask('GET', '/data', { token: b.token }))[1].txns.length, 2);
-    assert.equal((await ask('DELETE', '/data', { token: OLD_KEY }))[0], 204);
-    assert.deepEqual(await ask('GET', '/data', { token: b.token }), [200, nothing]);
+    assert.equal((await ask('DELETE', '/data', { token: OLD_KEY }))[0], 401); // it opens nothing any more
+    assert.equal((await ask('GET', '/data', { token: b.token }))[1].txns.length, 2);
   });
   // A cannot claim what is B's now.
   assert.equal((await ask('POST', '/auth/claim', { token: a.token, body: { accessKey: OLD_KEY } }))[0], 409);

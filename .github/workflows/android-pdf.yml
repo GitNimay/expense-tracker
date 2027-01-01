@@ -2,7 +2,7 @@
 # statements in tests/fixtures, on an emulator, and whether the app's parser gets the right rows from it. Like pdfkit.yml for iOS.
 # Also whether modules/stretch-key makes the keys in docs/accounts.md, and how long that takes.
 name: Android PDF words
-on: { workflow_dispatch: , workflow_call: , push: { branches: [android-native] } }
+on: { workflow_dispatch: , workflow_call: }
 permissions: { contents: read }
 env: { EXPO_NO_TELEMETRY: 1 }
 

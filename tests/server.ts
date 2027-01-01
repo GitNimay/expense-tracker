@@ -21,17 +21,20 @@ export const realLimit = proxy.env.AUTH_LIMIT;
 export const ENV = {
   DB: db, PEPPER: randomBytes(32).toString('hex'), TOKEN_HASH: createHash('sha256').update(OLD_KEY).digest('hex'),
   AUTH_LIMIT: { limit: async (_: { key: string }) => ({ success: true }) },
+  SIGNUP_LIMIT: { limit: async (_: { key: string }) => ({ success: true }) },
 };
+export const migrations = readdirSync(path('../worker/migrations')).sort();
+export const run = (sql: string): Promise<any[]> =>
+  db.batch(sql.replace(/--.*$/gm, '').split(';').filter((s) => s.trim()).map((s) => db.prepare(s)));
+export const migrate = (name: string) => run(readFileSync(path(`../worker/migrations/${name}`), 'utf8'));
 before(async () => {
-  for (const name of readdirSync(path('../worker/migrations')).sort()) {
-    const sql = readFileSync(path(`../worker/migrations/${name}`), 'utf8').replace(/--.*$/gm, '');
-    await db.batch(sql.split(';').filter((s) => s.trim()).map((s) => db.prepare(s)));
-  }
+  for (const name of migrations) await migrate(name);
 });
 after(() => proxy.dispose());
 
 /** Back to just after the migration, with nobody signed up. */
 export const empty = () => db.batch([
+  'UPDATE users SET imported_rows = 0',
   ...['accounts_v3', 'accounts_v2', 'accounts', 'before_accounts'].map((t) => `DELETE FROM ${t}`),
   `DELETE FROM users WHERE id <> '${PLACEHOLDER}'`,
   `INSERT INTO before_accounts VALUES (1, '${PLACEHOLDER}')`,

@@ -60,6 +60,7 @@
     "worker:deploy:production": "npm run worker:migrate:production && wrangler deploy -c worker/wrangler.jsonc -e \"\"",
     "secrets": "node scripts/secrets.ts",
     "demo": "node scripts/demo.ts",
+    "go-live": "node scripts/go-live.ts",
     "pair": "node scripts/pair.ts",
     "lint": "eslint ."
   },
