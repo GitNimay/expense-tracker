@@ -1,0 +1,132 @@
+# Every screen, once, the same on both phones. Run by android.sh and ios.sh with MODE=light or dark, the app's id in APP, and two
+# throwaway accounts of scripts/demo.ts: EMAIL and PASSWORD (full of history), NEW_EMAIL (made here).
+appId: ${APP}
+---
+- runFlow: door.yaml
+- extendedWaitUntil: { visible: 'Rent, .*', timeout: 60000 }
+- waitForAnimationToEnd: { timeout: 9000 }
+- takeScreenshot: '${MODE}-01-home'
+- tapOn: { point: '50%,30%' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-02-home-picked'
+- tapOn: { point: '50%,30%' }
+- swipe: { start: '50%,80%', end: '50%,40%', duration: 700 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-03-home-scrolled'
+- swipe: { start: '50%,40%', end: '50%,85%', duration: 300 }
+- waitForAnimationToEnd: { timeout: 2000 }
+# A category
+- tapOn: 'Rent, .*'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-04-category'
+- runFlow: back.yaml
+# Month
+- tapOn: '.*Choose a month'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-05-month-sheet'
+- tapOn: 'Cancel'
+- waitForAnimationToEnd: { timeout: 2000 }
+# Dashboard
+- tapOn: 'Dashboard'
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: '${MODE}-06-dashboard'
+- tapOn: 'Statements'
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: '${MODE}-07-dashboard-statements'
+- swipe: { start: '50%,80%', end: '50%,35%', duration: 700 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-08-dashboard-scrolled'
+- swipe: { start: '50%,40%', end: '50%,85%', duration: 300 }
+- waitForAnimationToEnd: { timeout: 2000 }
+# Spending
+- tapOn: 'Spending'
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: '${MODE}-09-spending'
+- swipe: { start: '50%,80%', end: '50%,25%', duration: 700 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-10-spending-scrolled'
+- swipe: { start: '50%,30%', end: '50%,85%', duration: 300 }
+- waitForAnimationToEnd: { timeout: 2000 }
+# Invest
+- tapOn: 'Invest'
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: '${MODE}-11-invest'
+# Activity
+- tapOn: 'Activity'
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: '${MODE}-12-activity'
+- tapOn: 'Search'
+- waitForAnimationToEnd: { timeout: 2000 }
+- inputText: 'rent'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-13-search'
+- tapOn: 'Close search'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Filter by month.*'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-14-filter-sheet'
+- tapOn: 'Category.*'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-15-filter-category'
+- tapOn: { text: 'Cancel', index: 0 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Done'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: { text: 'Food, .*', index: 0 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-16-recategorise-sheet'
+- tapOn: 'Gifts'
+- waitForAnimationToEnd: { timeout: 2500 }
+- takeScreenshot: '${MODE}-17-alert'
+- tapOn: 'Only this one'
+- waitForAnimationToEnd: { timeout: 2000 }
+# Settings
+- tapOn: { text: 'Home', index: 0 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Settings'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-18-settings'
+- tapOn: { text: 'HDFC.*', index: 0 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-19-rename'
+- tapOn: 'Cancel'
+- waitForAnimationToEnd: { timeout: 2000 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 500 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-20-settings-end'
+- tapOn: 'Month-end reminder.*'
+- waitForAnimationToEnd: { timeout: 2500 }
+- takeScreenshot: '${MODE}-21-switch'
+- tapOn: { text: 'Allow', optional: true }
+- waitForAnimationToEnd: { timeout: 1500 }
+- takeScreenshot: '${MODE}-22-switch-on'
+- tapOn: 'Privacy'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-23-privacy'
+- tapOn: 'Done'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Erase everything'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-24-erase'
+- tapOn: 'Cancel'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Delete account'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-27-delete-account'
+- tapOn: 'Cancel'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Imports.*'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-25-imports'
+- tapOn: { text: 'Undo import.*', index: 0 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-26-undo-alert'
+- tapOn: 'Cancel'
+- waitForAnimationToEnd: { timeout: 2000 }
+- runFlow: back.yaml
+- runFlow: back.yaml
+# Import
+- tapOn: 'Import a statement'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-28-import'
+- runFlow: import.yaml

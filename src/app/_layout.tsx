@@ -12,6 +12,7 @@ import { confirm, LockGate, tell, useSettled } from '../ui/lock.tsx';
 import { PHONE } from '../ui/phone.ts';
 import { useMonthEndReminder } from '../ui/reminder';
 import { useSetupLink } from '../ui/setup-link.ts';
+import { ROUTE_SHEET, Stage } from '../ui/system';
 import { useColors, useDark, useNavTheme } from '../ui/theme.ts';
 
 export default function RootLayout() {
@@ -21,7 +22,7 @@ export default function RootLayout() {
       <StatusBar style="auto" />
       <LockGate>
         <DataProvider>
-          <Screens />
+          <Stage><Screens /></Stage>
         </DataProvider>
       </LockGate>
     </ThemeProvider>
@@ -76,7 +77,7 @@ function Screens() {
     <Stack screenOptions={{ headerShown: false, statusBarStyle: dark ? 'light' : 'dark' }}>
       <Stack.Protected guard={stage === 'in'} redirectTo={door}>
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="import" options={{ presentation: 'modal', gestureEnabled: false }} />
+        <Stack.Screen name="import" options={{ ...ROUTE_SHEET, gestureEnabled: false }} />
       </Stack.Protected>
       <Stack.Protected guard={stage === 'out'} redirectTo={door}>
         <Stack.Screen name="sign-in" />

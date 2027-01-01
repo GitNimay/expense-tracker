@@ -1,15 +1,17 @@
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { SymbolView } from 'expo-symbols';
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type PropsWithChildren, type ReactNode, type Ref } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, Pressable, type PressableProps, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
-  type ColorValue, type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
+  type ColorValue, type TextInputProps, type TextProps, type ViewStyle,
 } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { formatINR } from '../analytics.ts';
 import type { Category } from '../contract.ts';
 import { tick } from './haptics.ts';
+import { Press } from './press.tsx';
+import { GIVE, Glass, List, Sheet, Spinner, Symbol } from './system';
 import { categoryIcon, fade, FONT, ICONS, useColors, useTints, type IconName } from './theme.ts';
+
+export { Press };
 
 /** Distance from the edge of the screen to everything on it. */
 export const EDGE = 20;
@@ -25,7 +27,7 @@ type TProps = TextProps & { v?: keyof typeof TYPE; color?: ColorValue; num?: boo
 export function T({ v = 'label', color, num, style, ...rest }: TProps) {
   const c = useColors();
   const [fontSize, lineHeight, weight, letterSpacing, dynamicTypeRamp] = TYPE[v];
-  return <Text {...rest} dynamicTypeRamp={dynamicTypeRamp} style={[{ fontFamily: FONT[weight], fontSize, lineHeight, letterSpacing, color: color ?? c.ink }, num && { fontVariant: ['tabular-nums'] }, style]} />;
+  return <Text {...rest} dynamicTypeRamp={dynamicTypeRamp} style={[{ fontFamily: FONT[weight], fontSize, lineHeight, letterSpacing, includeFontPadding: false, color: color ?? c.ink }, num && { fontVariant: ['tabular-nums'] }, style]} />;
 }
 
 /** An amount with a quiet rupee sign and quiet paise, so the rupees are what is read. */
@@ -68,7 +70,7 @@ function Spoke({ at, turn, line, up, leaves, children }: PropsWithChildren<{ at:
 }
 function Glyph({ children, size, line, color }: { children: string; size: number; line: number; color?: ColorValue }) {
   const c = useColors();
-  return <Text allowFontScaling={false} style={{ fontSize: size, lineHeight: line, height: line, fontFamily: FONT.light, letterSpacing: -size * 0.045, fontVariant: ['tabular-nums'], color: color ?? c.ink }}>{children}</Text>;
+  return <Text allowFontScaling={false} style={{ fontSize: size, lineHeight: line, height: line, fontFamily: FONT.light, letterSpacing: -size * 0.045, includeFontPadding: false, fontVariant: ['tabular-nums'], color: color ?? c.ink }}>{children}</Text>;
 }
 /** The one big amount of a screen, in whole rupees. Its digits roll when it changes. */
 export function Rolling({ paise, color, size = 52 }: { paise: number; color?: ColorValue; size?: number }) {
@@ -93,7 +95,7 @@ export function Icon({ name, size = 16, color }: { name: IconName; size?: number
   const c = useColors();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
-      <SymbolView name={name} size={size} tintColor={color ?? c.ink} />
+      <Symbol name={name} size={size} color={color ?? c.ink} />
     </View>
   );
 }
@@ -115,15 +117,6 @@ export function Tile({ icon, color, size = 28 }: { icon: IconName; color?: strin
 }
 export function CategoryTile({ category, size }: { category: Category; size?: number }) {
   return <Tile icon={categoryIcon(category)} color={useTints()(category)} size={size} />;
-}
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-const TOUCH = { duration: 260, dampingRatio: 0.72 };
-/** Everything that can be pressed gives a little under the finger and springs back, from wherever it is. */
-export function Press({ style, sink = 0.96, dim = 0.7, ...rest }: Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; /** Size when held. */ sink?: number; /** Opacity when held. */ dim?: number }) {
-  const held = useSharedValue(0);
-  const give = useAnimatedStyle(() => ({ opacity: 1 - held.value * (1 - dim), transform: [{ scale: 1 - held.value * (1 - sink) }] }));
-  return <AnimatedPressable {...rest} onPressIn={() => { held.value = withSpring(1, TOUCH); }} onPressOut={() => { held.value = withSpring(0, TOUCH); }} style={[style, give]} />;
 }
 
 /** Words that change in place rise into it. `of` is what they say. */
@@ -160,7 +153,7 @@ export function Button({ title, onPress, label, icon, kind = 'soft', on, busy, d
         { backgroundColor: solid ? c.ink : c.paper },
       ]}>
       <View style={[s.inside, { opacity: disabled && !busy ? 0.35 : 1 }]}>
-        {busy && <ActivityIndicator size="small" color={color} />}
+        {busy && <Spinner size="small" color={color} />}
         <T v={main ? 'heading' : 'label'} color={color} numberOfLines={2} style={{ flexShrink: 1 }}>{title}</T>
         {icon && <Icon name={icon} size={11} color={solid ? c.onInk : c.text3} />}
       </View>
@@ -168,20 +161,10 @@ export function Button({ title, onPress, label, icon, kind = 'soft', on, busy, d
   );
 }
 
-/** Liquid Glass where the iPhone has it, a quiet grey where it does not. */
-const glass = isLiquidGlassAvailable();
-export function Glass({ children, style }: PropsWithChildren<{ style: ViewStyle }>) {
-  const c = useColors();
-  return glass ? <GlassView isInteractive style={style}>{children}</GlassView> : <View style={[style, { backgroundColor: c.paper }]}>{children}</View>;
-}
-
 /** Round button for a bare symbol. */
 export function IconButton({ icon, label, onPress, disabled, size = 40 }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean; size?: number }) {
   return (
-    // Glass has the iPhone's own give, so nothing is added to it.
-    <Press
-      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={Math.max(0, (44 - size) / 2)}
-      sink={glass ? 1 : 0.9} dim={glass ? 1 : 0.7}>
+    <Press accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={Math.max(0, (44 - size) / 2)} {...GIVE}>
       <Glass style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.3 : 1 }}><Icon name={icon} size={Math.round(size * 0.4)} /></Glass>
     </Press>
   );
@@ -347,7 +330,7 @@ export function Field({ label, error, style, secret, ...input }: TextInputProps 
       <View>
         <TextInput
           {...input} {...(secret && { secureTextEntry: !shown })} accessibilityLabel={label} placeholderTextColor={c.text3} selectionColor={c.ink} autoCorrect={false}
-          style={[{ minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: error ? c.fail : 'transparent', backgroundColor: c.paper, color: c.ink, paddingHorizontal: 16, paddingVertical: 12, fontFamily: FONT.regular, fontSize: 15 }, secret && { paddingRight: 52 }, style]}
+          style={[{ minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: error ? c.fail : 'transparent', backgroundColor: c.paper, color: c.ink, paddingHorizontal: 16, paddingVertical: 12, fontFamily: FONT.regular, fontSize: 15, includeFontPadding: false }, secret && { paddingRight: 52 }, style]}
         />
         {secret && (
           <Pressable accessibilityRole="button" accessibilityLabel={shown ? 'Hide password' : 'Show password'} onPress={() => setShown(!shown)} style={{ position: 'absolute', right: 4, top: 0, bottom: 0, width: 44, alignItems: 'center', justifyContent: 'center' }}>
@@ -363,27 +346,24 @@ export function Field({ label, error, style, secret, ...input }: TextInputProps 
 type PickProps<V> = { title: string; note?: string; options: { value: V; label: string; note?: string; tile?: ReactNode }[]; selected?: V; onPick: (v: V) => void; onClose: () => void };
 /** One-choice sheet. Render it only while open. */
 export function PickSheet<V extends string | null>({ title, note, options, selected, onPick, onClose }: PickProps<V>) {
-  const c = useColors();
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal>
-      <View style={{ flex: 1, backgroundColor: c.canvas }}>
-        <SheetHeader title={title} note={note} onClose={onClose} />
-        <FlatList
-          data={options} keyExtractor={(o) => String(o.value)} contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}
-          renderItem={({ item, index }) => {
-            const on = item.value === selected;
-            return (
-              <ListItem first={index === 0} last={index === options.length - 1}>
-                <Row
-                  first={index === 0} title={item.label} facts={[item.note]} tile={item.tile} on={on} end={on && <Icon name={ICONS.check} size={14} />}
-                  label={[item.label, item.note].filter(Boolean).join(', ')} onPress={() => { tick(); onPick(item.value); onClose(); }}
-                />
-              </ListItem>
-            );
-          }}
-        />
-      </View>
-    </Modal>
+    <Sheet onClose={onClose}>
+      <SheetHeader title={title} note={note} onClose={onClose} />
+      <List
+        data={options} keyExtractor={(o) => String(o.value)} contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}
+        renderItem={({ item, index }) => {
+          const on = item.value === selected;
+          return (
+            <ListItem first={index === 0} last={index === options.length - 1}>
+              <Row
+                first={index === 0} title={item.label} facts={[item.note]} tile={item.tile} on={on} end={on && <Icon name={ICONS.check} size={14} />}
+                label={[item.label, item.note].filter(Boolean).join(', ')} onPress={() => { tick(); onPick(item.value); onClose(); }}
+              />
+            </ListItem>
+          );
+        }}
+      />
+    </Sheet>
   );
 }
 

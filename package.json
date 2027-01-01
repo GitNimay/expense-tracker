@@ -5,6 +5,7 @@
   "dependencies": {
     "@shopify/react-native-skia": "2.14.0",
     "expo": "~58.1.5",
+    "expo-blur": "~58.0.7",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
@@ -64,6 +65,7 @@
     "lint": "eslint ."
   },
   "private": true,
+  "expo": { "autolinking": { "ios": { "exclude": ["expo-blur"] } } },
   "allowScripts": {
     "esbuild@0.28.2": true,
     "workerd@1.20261217.1": true

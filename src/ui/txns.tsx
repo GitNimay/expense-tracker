@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { Modal, RefreshControl, ScrollView, SectionList, useWindowDimensions, View } from 'react-native';
+import { SectionList, useWindowDimensions, View } from 'react-native';
 import { formatINR, totals } from '../analytics.ts';
 import { CATEGORIES, NON_SPENDING, type Category, type StoredTxn, type Txn } from '../contract.ts';
 import { learnKey } from '../statement/classify.ts';
@@ -9,6 +9,7 @@ import { tick } from './haptics.ts';
 import { CategoryTile, EDGE, ListItem, ListTop, Money, Notice, Press, Row, SheetHeader, T } from './kit.tsx';
 import { confirm } from './lock.tsx';
 import { PAGE } from './page.tsx';
+import { Refresh, Scroll, Sheet } from './system';
 import { useColors } from './theme.ts';
 
 /** One transaction. Money in is green and has a plus sign. */
@@ -38,28 +39,26 @@ export function CategorySheet({ t, merchant, payee, selected, here, onPick, onCl
   const across = Math.max(2, Math.min(4, Math.floor((width - 2 * EDGE) / (84 * fontScale))));
   const name = merchant && learnKey(t.direction, merchant, payee) && payeeName(merchant);
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal>
-      <View style={{ flex: 1, backgroundColor: c.canvas }}>
-        <SheetHeader title="Category" note={!name ? 'Changes this one only.' : here ? `Applies to every payment ${toOrFrom(t)} ${name}.` : `Remembered for ${name}.`} onClose={onClose} />
-        <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
-          {GROUPS.map(({ title, options }) => (
-            <View key={title}>
-              <T v="small" color={c.text3} accessibilityRole="header" style={{ paddingTop: 16, paddingBottom: 6 }}>{title}</T>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-                {options.map((o) => (
-                  <Press
-                    key={o} sink={0.92} onPress={() => { tick(); onPick(o); onClose(); }} accessibilityRole="button" accessibilityLabel={o} accessibilityState={{ selected: o === selected }}
-                    style={{ width: `${100 / across}%`, alignItems: 'center', gap: 2, paddingVertical: 10, borderRadius: 16, backgroundColor: o === selected ? c.paper : undefined }}>
-                    <CategoryTile category={o} size={34} />
-                    <T v="mini" color={o === selected ? c.ink : c.text2} style={{ textAlign: 'center' }}>{o}</T>
-                  </Press>
-                ))}
-              </View>
+    <Sheet onClose={onClose}>
+      <SheetHeader title="Category" note={!name ? 'Changes this one only.' : here ? `Applies to every payment ${toOrFrom(t)} ${name}.` : `Remembered for ${name}.`} onClose={onClose} />
+      <Scroll contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+        {GROUPS.map(({ title, options }) => (
+          <View key={title}>
+            <T v="small" color={c.text3} accessibilityRole="header" style={{ paddingTop: 16, paddingBottom: 6 }}>{title}</T>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              {options.map((o) => (
+                <Press
+                  key={o} sink={0.92} onPress={() => { tick(); onPick(o); onClose(); }} accessibilityRole="button" accessibilityLabel={o} accessibilityState={{ selected: o === selected }}
+                  style={{ width: `${100 / across}%`, alignItems: 'center', gap: 2, paddingVertical: 10, borderRadius: 16, backgroundColor: o === selected ? c.paper : undefined }}>
+                  <CategoryTile category={o} size={34} />
+                  <T v="mini" color={o === selected ? c.ink : c.text2} style={{ textAlign: 'center' }}>{o}</T>
+                </Press>
+              ))}
             </View>
-          ))}
-        </ScrollView>
-      </View>
-    </Modal>
+          </View>
+        ))}
+      </Scroll>
+    </Sheet>
   );
 }
 
@@ -105,7 +104,7 @@ export function TxnList({ txns, header, empty }: { txns: StoredTxn[]; header?: R
       <SectionList
         sections={sections} keyExtractor={(t) => t.id} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" style={{ backgroundColor: c.canvas }}
         keyboardDismissMode="on-drag" stickySectionHeadersEnabled={false} initialNumToRender={16} contentContainerStyle={PAGE}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void reload()} tintColor={c.text3} />}
+        refreshControl={<Refresh refreshing={loading} onRefresh={() => void reload()} tintColor={c.text3} />}
         ListHeaderComponent={<>{header}{failed && <Notice bad title="Category not changed">{failed}</Notice>}</>} ListEmptyComponent={empty}
         renderSectionHeader={({ section }) => <ListTop title={monthYear(section.month)} note={sections.length > 1 ? section.note : undefined /* one month: the header has just said it */} />}
         renderItem={({ item, index, section }) => (

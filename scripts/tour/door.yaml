@@ -1,0 +1,52 @@
+# From the first screen into the app: an account made here, then the one full of history.
+appId: ${APP}
+---
+- tapOn: { text: 'OK|Allow', optional: true } # Face ID, the first time
+- extendedWaitUntil: { visible: 'Forgot password', timeout: 60000 }
+- waitForAnimationToEnd: { timeout: 4000 }
+- takeScreenshot: '${MODE}-00-b-sign-in'
+- tapOn: 'Forgot password'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-00-c-new-password'
+- tapOn: 'Back'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: 'Create account'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-00-d-create-account'
+- tapOn: { text: 'Email', index: 1 }
+- inputText: '${NEW_EMAIL}'
+- tapOn: { text: 'Password', index: 1 }
+- inputText: 'short'
+- pressKey: Enter
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-00-e-too-short'
+- tapOn: { text: 'Password', index: 1 }
+- eraseText: 10
+- inputText: '${PASSWORD}'
+- pressKey: Enter
+- extendedWaitUntil: { visible: 'I saved it', timeout: 60000 }
+- tapOn: { text: 'Not Now', optional: true }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-00-f-recovery-code'
+- tapOn: 'I saved it'
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-00-g-question'
+- tapOn: 'It is saved'
+- extendedWaitUntil: { visible: 'No statements yet', timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: '${MODE}-00-h-empty'
+- tapOn: 'Settings'
+- waitForAnimationToEnd: { timeout: 2000 }
+- scrollUntilVisible: { element: 'Sign out' }
+- tapOn: 'Sign out'
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: { text: 'Sign out', index: 1, optional: true }
+- extendedWaitUntil: { visible: 'Forgot password', timeout: 30000 }
+- tapOn: { text: 'Email', index: 1 }
+- eraseText: 40
+- inputText: '${EMAIL}'
+- tapOn: { text: 'Password', index: 1 }
+- inputText: '${PASSWORD}'
+- takeScreenshot: '${MODE}-00-i-filled'
+- pressKey: Enter
+- tapOn: { text: 'Not Now', optional: true }

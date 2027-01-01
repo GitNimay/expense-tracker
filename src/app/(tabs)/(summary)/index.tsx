@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { RefreshControl, useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture, useTapGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 import Animated, { useAnimatedScrollHandler, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -13,6 +13,7 @@ import { monthName, monthShort } from '../../../ui/format.ts';
 import { CategoryTile, EDGE, IconButton, Money, Rolling, Row, Stats, Swap, T, Tile } from '../../../ui/kit.tsx';
 import { DataState, Page, PAGE, StaleNotice, StatusVeil, TopBar, useOpenTransactions } from '../../../ui/page.tsx';
 import { tick } from '../../../ui/haptics.ts';
+import { Refresh } from '../../../ui/system';
 import { ICONS, useColors, useDark, useTints } from '../../../ui/theme.ts';
 
 const settings = <IconButton icon={ICONS.settings} label="Settings" onPress={() => router.push('/settings')} />;
@@ -111,7 +112,7 @@ function Month() {
   return (
     <Animated.ScrollView
       onScroll={onScroll} scrollEventThrottle={16} contentInsetAdjustmentBehavior="automatic" showsVerticalScrollIndicator={false} style={{ backgroundColor: c.canvas }} contentContainerStyle={PAGE}
-      onContentSizeChange={(_, h) => setHeight(h)} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void reload()} tintColor={c.text3} />}>
+      onContentSizeChange={(_, h) => setHeight(h)} refreshControl={<Refresh refreshing={loading} onRefresh={() => void reload()} tintColor={c.text3} />}>
       {/* First, so that it is drawn behind the words. */}
       {height > 0 && top > 0 && parts.length > 0 && (
         <Bloom

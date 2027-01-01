@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { local } from '../local.ts';
 import { Door } from '../ui/auth.tsx';
 import { errorText, useData } from '../ui/data.tsx';
 import { Button, T } from '../ui/kit.tsx';
 import { confirm } from '../ui/lock.tsx';
 import { PHONE } from '../ui/phone.ts';
+import { Spinner } from '../ui/system';
 import { useColors } from '../ui/theme.ts';
 
 /** Signed in, and this phone still holds the key from before there were accounts. Nothing of the app is shown until that is settled. */
@@ -27,7 +28,7 @@ export default function MoveHistory() {
     return (
       <Door title="Your history">
         <View accessible accessibilityLabel="Moving your history" accessibilityState={{ busy: true }} style={{ paddingTop: 72, alignItems: 'center', gap: 14 }}>
-          <ActivityIndicator color={c.text3} />
+          <Spinner color={c.text3} />
           <T v="body" color={c.text3}>Moving it to your account</T>
         </View>
       </Door>

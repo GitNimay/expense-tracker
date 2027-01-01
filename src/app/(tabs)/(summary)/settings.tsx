@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import { router, Stack } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useState, type PropsWithChildren } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { ApiError } from '../../../account.ts';
 import { local, type Look } from '../../../local.ts';
 import { EnvironmentLabel } from '../../../ui/auth.tsx';
@@ -16,13 +16,13 @@ import { setLook } from '../../../ui/look.ts';
 import { Page } from '../../../ui/page.tsx';
 import { PHONE } from '../../../ui/phone.ts';
 import { setReminder, useReminder } from '../../../ui/reminder';
+import { Alert, Scroll, Sheet, Toggle, useSheetTop } from '../../../ui/system';
 import { ICONS, useColors } from '../../../ui/theme.ts';
 import { WhereItLives } from '../../../ui/where.tsx';
 
 const LOOKS: { value: Look; label: string }[] = [{ value: 'auto', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }];
 
 export default function Settings() {
-  const c = useColors();
   const { snapshot, months, email, names, last4, error, loading, rename, signOut } = useData();
   const reminder = useReminder();
   const remind = () => void reminder.set(!reminder.on);
@@ -54,7 +54,7 @@ export default function Settings() {
   const askName = (id: string) => {
     const save = (name?: string | null) => rename(id, name ?? '');
     if (Platform.OS === 'web') return save(window.prompt('Account name', names[id])); // Alert.prompt is iOS only
-    Alert.prompt('Account name', 'Kept on this iPhone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Save', onPress: save }], 'plain-text', names[id]);
+    Alert.prompt('Account name', `Kept on this ${PHONE}.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Save', onPress: save }], 'plain-text', names[id]);
   };
 
   const leave = () => confirm(
@@ -88,8 +88,8 @@ export default function Settings() {
 
         <Group title="Reminder">
           <Row
-            first tile={<Tile icon={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} />} title="Month end" facts={[reminder.denied ? 'Notifications are off in iOS Settings' : 'Last day, 7 pm']}
-            label={`Month-end reminder, ${reminder.on ? 'on' : 'off'}`} hint={reminder.on ? 'Turns it off' : 'Turns it on'} onPress={remind} end={<Switch value={reminder.on} onValueChange={remind} />}
+            first tile={<Tile icon={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} />} title="Month end" facts={[reminder.denied ? `Notifications are off in ${PHONE === 'iPhone' ? 'iOS ' : ''}Settings` : 'Last day, 7 pm']}
+            label={`Month-end reminder, ${reminder.on ? 'on' : 'off'}`} hint={reminder.on ? 'Turns it off' : 'Turns it on'} onPress={remind} end={<Toggle value={reminder.on} onValueChange={remind} />}
           />
         </Group>
 
@@ -111,12 +111,10 @@ export default function Settings() {
         {asking && <WithPassword what={asking} onClose={() => setAsking(null)} />}
         {erasing && <Erase onClose={() => setErasing(false)} />}
         {privacy && (
-          <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPrivacy(false)} allowSwipeDismissal>
-            <View style={{ flex: 1, backgroundColor: c.canvas }}>
-              <SheetHeader title="Privacy" note="What is stored where" close="Done" onClose={() => setPrivacy(false)} />
-              <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}><WhereItLives /></ScrollView>
-            </View>
-          </Modal>
+          <Sheet onClose={() => setPrivacy(false)}>
+            <SheetHeader title="Privacy" note="What is stored where" close="Done" onClose={() => setPrivacy(false)} />
+            <Scroll contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}><WhereItLives /></Scroll>
+          </Sheet>
         )}
       </Page>
     </>
@@ -137,7 +135,7 @@ function Group({ title, children }: PropsWithChildren<{ title: string }>) {
 const WORD = 'ERASE';
 
 function Erase({ onClose }: { onClose: () => void }) {
-  const c = useColors();
+  const below = useSheetTop();
   const { snapshot, eraseAll } = useData();
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -155,19 +153,19 @@ function Erase({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal={!busy}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
+    <Sheet onClose={onClose} locked={busy}>
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={below} style={{ flex: 1 }}>
         <SheetHeader title="Erase everything" note={`All history, online and on this ${PHONE}. Your account stays. Cloudflare keeps a recovery copy for 7 days.`} onClose={onClose} />
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+        <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           {snapshot && <Stats items={[{ value: String(snapshot.txns.length), label: 'Transactions' }, { value: String(snapshot.accounts.length), label: 'Accounts' }]} />}
           <View style={{ marginTop: 20, marginBottom: 12 }}>
             <Field label={`Type ${WORD} to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="characters" />
           </View>
           <View style={{ alignItems: 'center' }}><Button kind="danger" title="Erase everything" busy={busy} disabled={typed.trim().toUpperCase() !== WORD} onPress={erase} /></View>
           {problem && <Notice bad title="Erase did not finish">{problem}</Notice>}
-        </ScrollView>
+        </Scroll>
       </KeyboardAvoidingView>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -178,7 +176,7 @@ const WITH_PASSWORD = {
 
 /** What needs the password once more. */
 function WithPassword({ what, onClose }: { what: keyof typeof WITH_PASSWORD; onClose: () => void }) {
-  const c = useColors();
+  const below = useSheetTop();
   const { email, deleteAccount, newRecoveryCode } = useData();
   const { title, note, failed } = WITH_PASSWORD[what];
   const deletes = what === 'delete';
@@ -201,10 +199,10 @@ function WithPassword({ what, onClose }: { what: keyof typeof WITH_PASSWORD; onC
     setBusy(false);
   };
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose} allowSwipeDismissal={!busy}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
+    <Sheet onClose={onClose} locked={busy}>
+      <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={below} style={{ flex: 1 }}>
         <SheetHeader title={title} note={deletes ? `${email} ${note}` : note} onClose={onClose} />
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
+        <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingBottom: 32 }}>
           <View style={{ marginTop: 20, marginBottom: 20 }}>
             <Field
               secret label="Password" error={wrong ? 'Wrong password. Try again.' : null} value={password} onChangeText={setPassword} editable={!busy} autoCapitalize="none" spellCheck={false}
@@ -213,8 +211,8 @@ function WithPassword({ what, onClose }: { what: keyof typeof WITH_PASSWORD; onC
           </View>
           <View style={{ alignItems: deletes ? 'center' : 'stretch' }}><Button kind={deletes ? 'danger' : 'main'} title={title} busy={busy} disabled={!password} onPress={submit} /></View>
           {problem && <Notice bad title={failed}>{problem}</Notice>}
-        </ScrollView>
+        </Scroll>
       </KeyboardAvoidingView>
-    </Modal>
+    </Sheet>
   );
 }

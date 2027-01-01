@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/immutability -- shared values are made to be written */
 import * as LocalAuthentication from 'expo-local-authentication';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
-import { Alert, AppState, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { Easing, ReduceMotion, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { FullWindowOverlay } from 'react-native-screens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { Glow } from './glow';
 import { soft } from './haptics.ts';
 import { Button, EDGE, T, Tile } from './kit.tsx';
+import { Alert } from './system';
 import { ICONS, useColors } from './theme.ts';
 
 const RELOCK_MS = 60_000;
@@ -135,7 +136,7 @@ export function LockGate({ children }: PropsWithChildren) {
   );
 }
 
-/** Sits above sheets and the keyboard, so the app switcher never shows an amount. Android keeps the app out of its switcher by itself
+/** Sits above sheets and the keyboard (on Android both are in this window or gone by then), so the app switcher never shows an amount. Android keeps the app out of its switcher by itself
  *  (PdfTextPackage.kt) and draws nothing while it is away: there this is what the first picture on the way back shows. */
 function Cover() {
   const c = useColors();
@@ -144,7 +145,6 @@ function Cover() {
       <Tile icon={ICONS.lock} size={SYMBOL} />
     </View>
   );
-  if (Platform.OS === 'android') return <Modal animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => {}}>{view}</Modal>;
   return Platform.OS === 'ios' ? <FullWindowOverlay>{view}</FullWindowOverlay> : view;
 }
 

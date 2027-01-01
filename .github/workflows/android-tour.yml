@@ -1,0 +1,44 @@
+# Pictures of the Android app, light and dark: Actions > Android tour > Run workflow. Talks to the development server.
+# So far only the first screen. For the others, sign in with `node scripts/demo.ts development --json` and open each.
+name: Android tour
+on:
+  workflow_dispatch:
+  push: { branches: [ci-release] } # TEMPORARY
+permissions: { contents: read }
+concurrency: { group: 'android-tour-${{ github.ref }}', cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+
+jobs:
+  app:
+    uses: ./.github/workflows/android.yml
+    with: { environment: development, version: 0.0.1, build: '1' }
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  pictures:
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: apk, path: apk }
+      - uses: ./.github/actions/emulator
+      - run: |
+          id=com.personal.expensetracker.dev
+          mkdir pictures
+          adb install apk/*.apk
+          for night in no yes; do
+            [ $night = yes ] && look=dark || look=light
+            adb shell cmd uimode night $night
+            adb shell am force-stop $id
+            adb shell monkey -p $id -c android.intent.category.LAUNCHER 1 > /dev/null
+            sleep 15
+            adb exec-out screencap -p > "pictures/$look-1-first.png"
+            adb shell pidof $id # fails if the app stopped
+          done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: android-pictures, path: pictures, retention-days: 7 }

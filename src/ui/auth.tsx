@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useRef, useState, type PropsWithChildren } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError, authProblem, cleanCode, cleanEmail, passwordProblem, type AuthRoute } from '../account.ts';
 import { LABEL } from '../environment.ts';
@@ -11,6 +11,7 @@ import { Button, EDGE, Field, IconButton, Notice, T, type Input } from './kit.ts
 import { confirm } from './lock.tsx';
 import { TopBar } from './page.tsx';
 import { PHONE } from './phone.ts';
+import { Scroll, useClockRoom } from './system';
 import { ICONS, useColors } from './theme.ts';
 
 /** Development or Staging, said quietly; nothing in production. */
@@ -23,16 +24,17 @@ export function EnvironmentLabel() {
 export function Door({ title, line, back, children }: PropsWithChildren<{ title: string; line?: string; back?: boolean }>) {
   const c = useColors();
   const insets = useSafeAreaInsets();
+  const room = insets.top - useClockRoom(); // TopBar leaves the rest
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingTop: insets.top + 36, paddingBottom: insets.bottom + 32 }}>
+      <Scroll keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: EDGE, paddingTop: room + 36, paddingBottom: insets.bottom + 32 }}>
         <TopBar title={title} left={back && <IconButton icon={ICONS.back} label="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/sign-in'))} />} />
         <View style={{ alignItems: 'center', gap: 4, marginTop: 6 }}>
           <EnvironmentLabel />
           {line && <T v="body" color={c.text3} style={{ textAlign: 'center', maxWidth: 300 }}>{line}</T>}
         </View>
         {children}
-      </ScrollView>
+      </Scroll>
     </KeyboardAvoidingView>
   );
 }

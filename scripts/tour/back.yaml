@@ -1,0 +1,5 @@
+appId: ${APP}
+---
+- runFlow: { when: { platform: iOS }, commands: [{ tapOn: { point: '9%,10%' } }] }
+- runFlow: { when: { platform: Android }, commands: [{ tapOn: 'Back' }] }
+- waitForAnimationToEnd: { timeout: 2000 }

@@ -1,0 +1,107 @@
+# Pictures of every screen on both phones, light and dark, and sheets with the two next to each other:
+# Actions > Tour > Run workflow. The app that ships, with throwaway accounts on the development server. One Mac for 20 minutes
+# (and another one, once, after a native part of the iPhone app changed).
+name: Tour
+on:
+  workflow_dispatch:
+    inputs: { phones: { type: choice, options: [both, android, ios], default: both } }
+  push: { branches: [android-look] } # TEMPORARY: the iPhone too if the message says [ios]
+permissions: { contents: read }
+concurrency: { group: 'tour-${{ github.ref }}-${{ contains(github.event.head_commit.message, ''[ios]'') }}', cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { EXPO_NO_TELEMETRY: 1, MAESTRO_CLI_NO_ANALYTICS: 1, MAESTRO_DRIVER_STARTUP_TIMEOUT: 180000 }
+
+jobs:
+  android-app:
+    if: inputs.phones != 'ios'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
+      - id: shell
+        run: echo "name=tour-android-$(npx fingerprint fingerprint:generate --platform android | jq -er '.hash[0:12]')" | tee -a "$GITHUB_OUTPUT"
+      - id: compiled
+        uses: actions/cache@v6
+        with: { path: shell.apk, key: '${{ steps.shell.outputs.name }}' }
+      - if: steps.compiled.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.cache/ccache
+          key: ${{ steps.shell.outputs.name }}-gradle
+          restore-keys: |
+            tour-android-
+            tmp-android-
+      - if: steps.compiled.outputs.cache-hit != 'true'
+        name: Compile, for the emulator's processor only
+        env: { CMAKE_C_COMPILER_LAUNCHER: ccache, CMAKE_CXX_COMPILER_LAUNCHER: ccache, CCACHE_DIR: /home/runner/.cache/ccache }
+        run: |
+          command -v ccache || sudo apt-get install -qy ccache > /dev/null
+          npx expo prebuild -p android --no-install
+          cd android
+          JAVA_HOME=$JAVA_HOME_17_X64 ./gradlew assembleRelease --build-cache --no-daemon --console=plain -PreactNativeArchitectures=x86_64
+          cp app/build/outputs/apk/release/app-release.apk ../shell.apk
+      - uses: actions/cache@v6
+        with: { path: /tmp/metro-cache, key: 'metro-tour-${{ github.sha }}', restore-keys: metro-tour- }
+      - name: Bundle and pack
+        env: { EXPO_PUBLIC_ENVIRONMENT: development }
+        run: |
+          mkdir -p swap/assets
+          npx expo export:embed --platform android --dev false --entry-file "$PWD/node_modules/expo-router/entry.js" --bundle-output main.js --assets-dest js
+          node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -emit-binary -O -w -out swap/assets/index.android.bundle main.js
+          cp shell.apk packed.apk
+          (cd swap && zip -q0 ../packed.apk assets/index.android.bundle)
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/[0-9]* | sort -V | tail -1)
+          "$tools/zipalign" -f -p 4 packed.apk app.apk
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias debug -keyalg RSA -validity 1000 -dname CN=Debug 2> /dev/null
+          "$tools/apksigner" sign --ks debug.keystore --ks-pass pass:android app.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: tour-apk, path: app.apk, retention-days: 1, if-no-files-found: error }
+
+  android:
+    needs: android-app
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy: { fail-fast: false, matrix: { mode: [light, dark] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
+      - uses: actions/download-artifact@v8
+        with: { name: tour-apk }
+      - run: scripts/tour/accounts.sh make
+      - run: scripts/tour/android.sh ${{ matrix.mode }}
+      - if: always()
+        run: scripts/tour/accounts.sh delete
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'android-${{ matrix.mode }}', path: out, retention-days: 7 }
+
+  ios-app:
+    if: inputs.phones != 'android' && (github.event_name != 'push' || contains(github.event.head_commit.message, '[ios]'))
+    uses: ./.github/workflows/ios.yml
+    permissions: { contents: write }
+    with: { environment: development, version: 0.0.1, build: '1', sdk: iphonesimulator, compile: true }
+
+  ios:
+    needs: ios-app
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/node
+      - uses: actions/download-artifact@v8
+        with: { name: simulator }
+      - run: scripts/tour/accounts.sh make
+      - run: scripts/tour/ios.sh
+      - if: always()
+        run: scripts/tour/accounts.sh delete
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: ios, path: out, retention-days: 7 }
