@@ -8,7 +8,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT, ICONS, useColors, useDark, type IconName } from '../theme.ts';
 import { tuck, tucked } from './scroll.tsx';
-import { Symbol } from './symbol.tsx';
+import { Pictogram } from './symbol.tsx';
 
 /** `size`: of the symbol, as iOS has it. `least`: how narrow its pill may get, which is its name and 16 at either side. */
 const TABS: Record<string, { label: string; icon: IconName; size: number; least: number }> = {
@@ -72,7 +72,7 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
               <Pressable
                 key={route.key} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={() => press(route.key, on)}
                 style={{ position: 'absolute', left: at[i].x, width: at[i].wide, top: 0, bottom: 0, alignItems: 'center' }}>
-                <View style={{ height: 40, justifyContent: 'center' }}><Symbol name={icon} size={size} color={c.ink} /></View>
+                <View style={{ height: 40, justifyContent: 'center' }}><Pictogram name={icon} size={size} color={c.ink} /></View>
                 <Text allowFontScaling={false} style={{ marginTop: -5, fontFamily: FONT.medium, fontSize: 10, lineHeight: 12, includeFontPadding: false, color: c.ink }}>{label}</Text>
               </Pressable>
             );
@@ -80,7 +80,7 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
         </Animated.View>
         <Animated.View style={[{ position: 'absolute', left: 0, top: 0, width: SMALL, height: HIGH }, one]}>
           <Pressable accessibilityRole="button" accessibilityLabel={`${TABS[names[state.index]].label}. Shows all sections`} onPress={() => tuck(0)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <Symbol name={TABS[names[state.index]].icon} size={TABS[names[state.index]].size} color={c.ink} />
+            <Pictogram name={TABS[names[state.index]].icon} size={TABS[names[state.index]].size} color={c.ink} />
           </Pressable>
         </Animated.View>
       </Animated.View>

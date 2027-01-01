@@ -17,7 +17,7 @@ export function Glass({ children, style }: PropsWithChildren<{ style: ViewStyle 
 /** How a glass button answers a finger. Glass has the iPhone's own give, so nothing is added to it. */
 export const GIVE = glass ? { sink: 1, dim: 1 } : { sink: 0.9, dim: 0.7 };
 
-export const Symbol = ({ name, size, color }: { name: IconName; size: number; color: ColorValue }) => <SymbolView name={name} size={size} tintColor={color} />;
+export const Pictogram = ({ name, size, color }: { name: IconName; size: number; color: ColorValue }) => <SymbolView name={name} size={size} tintColor={color} />;
 
 /** A card that slides up over the screen and is swiped away. Render it only while open. `locked`: not by a swipe. */
 export function Sheet({ onClose, locked, children }: PropsWithChildren<{ onClose: () => void; locked?: boolean }>) {

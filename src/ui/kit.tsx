@@ -8,7 +8,7 @@ import { formatINR } from '../analytics.ts';
 import type { Category } from '../contract.ts';
 import { tick } from './haptics.ts';
 import { Press } from './press.tsx';
-import { GIVE, Glass, List, Sheet, Spinner, Symbol } from './system';
+import { GIVE, Glass, List, Sheet, Spinner, Pictogram } from './system';
 import { categoryIcon, fade, FONT, ICONS, useColors, useTints, type IconName } from './theme.ts';
 
 export { Press };
@@ -95,7 +95,7 @@ export function Icon({ name, size = 16, color }: { name: IconName; size?: number
   const c = useColors();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
-      <Symbol name={name} size={size} color={color ?? c.ink} />
+      <Pictogram name={name} size={size} color={color ?? c.ink} />
     </View>
   );
 }

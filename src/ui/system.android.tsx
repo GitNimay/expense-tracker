@@ -6,7 +6,7 @@ export { STACK } from './android/bar.tsx';
 export { GIVE, Glass, Spinner, Toggle } from './android/controls.tsx';
 export { List, Refresh, Scroll } from './android/scroll.tsx';
 export { ROUTE_SHEET, RouteSheet, Sheet, Stage, useSheetTop } from './android/stage.tsx';
-export { Symbol } from './android/symbol.tsx';
+export { Pictogram } from './android/symbol.tsx';
 
 export const useClockRoom = () => useSafeAreaInsets().top;
 /** The capsule, and the gap under it. */
