@@ -64,7 +64,8 @@ jobs:
           CCACHE_SLOPPINESS: pch_defines,time_macros # half of the C++ is compiled with a precompiled header
         run: |
           export JAVA_HOME=$JAVA_HOME_17_X64
-          ./gradlew assembleRelease --build-cache --console=plain -PreactNativeArchitectures=arm64-v8a \
+          # Libraries unpacked on install: the Intel emulator that opens this ARM app cannot find them inside the .apk. Also a smaller download.
+          ./gradlew assembleRelease --build-cache --console=plain -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true \
             -Dorg.gradle.jvmargs='-Xmx6g -XX:MaxMetaspaceSize=1g'
           ccache -svv
       - uses: actions/upload-artifact@v7
