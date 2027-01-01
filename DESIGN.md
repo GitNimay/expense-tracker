@@ -1,6 +1,6 @@
 # Design
 
-White or black, one typeface, and money as pixels. Nothing is boxed, nothing casts a shadow. Colour always means something: a category, a kind of money, or trouble.
+White or black (as the iPhone is, or as picked in Settings), one typeface, and money as pixels. Nothing is boxed, nothing casts a shadow. Colour always means something: a category, a kind of money, or trouble.
 
 ## Type
 

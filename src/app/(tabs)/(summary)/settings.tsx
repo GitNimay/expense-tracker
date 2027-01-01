@@ -3,20 +3,25 @@ import { router, Stack } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Switch, View } from 'react-native';
-import { local } from '../../../local.ts';
+import { local, type Look } from '../../../local.ts';
 import { accountName, bankName, errorText, useData } from '../../../ui/data.tsx';
 import { host, localDate, plural } from '../../../ui/format.ts';
-import { Button, Card, EDGE, Field, Notice, Row, SheetHeader, Stats, Tile } from '../../../ui/kit.tsx';
+import { tick } from '../../../ui/haptics.ts';
+import { Button, Card, Chips, EDGE, Field, Notice, Row, SheetHeader, Stats, Tile } from '../../../ui/kit.tsx';
 import { confirm } from '../../../ui/lock.tsx';
+import { setLook } from '../../../ui/look.ts';
 import { Page } from '../../../ui/page.tsx';
 import { setReminder, useReminder } from '../../../ui/reminder';
 import { ICONS, useColors } from '../../../ui/theme.ts';
 import { WhereItLives } from '../../../ui/where.tsx';
 
+const LOOKS: { value: Look; label: string }[] = [{ value: 'auto', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }];
+
 export default function Settings() {
   const { snapshot, connection, names, last4, error, loading, rename } = useData();
   const reminder = useReminder();
   const remind = () => void reminder.set(!reminder.on);
+  const [look, pickLook] = useState(local.look);
   const [erasing, setErasing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,6 +58,9 @@ export default function Settings() {
         <Card title="Accounts">
           {snapshot?.accounts.map((a, i) => <Row key={a.id} first={i === 0} tile={<Tile icon={ICONS.bank} />} title={accountName(a, { names, last4 })} facts={[names[a.id] && bankName(a), counts(a.id)]} opens hint="Changes the name" onPress={() => askName(a.id)} />)}
           {!snapshot?.accounts.length && <Row first title={snapshot ? 'None' : loading ? 'Loading' : 'Could not load'} facts={[snapshot ? 'Added with your first import' : loading ? undefined : error ?? undefined]} />}
+        </Card>
+        <Card title="Appearance" style={{ paddingTop: 8 }}>
+          <Chips options={LOOKS} selected={look} onPick={(to) => { tick(); pickLook(to); setLook(to); }} />
         </Card>
         <Card title="Data">
           <Row first tile={<Tile icon={ICONS.file} />} title="Imports" value={snapshot ? String(snapshot.imports.length) : undefined} opens onPress={() => router.push('/imports')} />

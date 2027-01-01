@@ -8,6 +8,8 @@ import type { MerchantRules } from './statement/types.ts';
 protectStorage(); // the database opens on first use, which is after this
 clearPickedFiles(); // in case the app was closed at a password prompt
 
+export type Look = 'auto' | 'light' | 'dark';
+
 const read = <T>(key: string): Record<string, T> => JSON.parse(localStorage.getItem(key) ?? '{}');
 const merge = <T>(key: string, add: Record<string, T>) =>
   localStorage.setItem(key, JSON.stringify({ ...read<T>(key), ...add }));
@@ -33,6 +35,9 @@ export const local = {
   setLast4: (accountId: string, digits: string) => merge('last4', { [accountId]: digits }),
   names: () => read<string>('names'), // accountId -> "Salary account"
   setName: (accountId: string, name: string) => merge('names', { [accountId]: name }),
+  /** Light, dark, or whatever the iPhone is in. */
+  look: () => (localStorage.getItem('look') ?? 'auto') as Look,
+  setLook: (look: Look) => localStorage.setItem('look', look),
   /** Forgets what is known of transactions that are gone, e.g. after an undo. */
   prune: ({ txns }: Snapshot) => {
     for (const key of ['merchants', 'payees', 'chosen']) {

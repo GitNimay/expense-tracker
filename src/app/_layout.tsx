@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { DataProvider, useData } from '../ui/data.tsx';
 import '../ui/fonts';
+import '../ui/look.ts';
 import { LockGate, useSettled } from '../ui/lock.tsx';
 import { useMonthEndReminder } from '../ui/reminder';
 import { setupLinkWaiting } from '../ui/setup-link.ts';
